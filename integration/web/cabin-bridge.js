@@ -321,10 +321,7 @@
   function observeAction(key, action) {
     if (!key || typeof key !== 'string' || !action) return;
     var kind = key.split(':')[0];
-    if (kind === 'rocker' && action === 'sit') {
-      // 摇椅是异步的（先走过去再坐）：过几秒看她的状态，确认真坐上了再上报一次
-      checkRocker(key, 0);
-    } else if (kind === 'door' || kind === 'lamp') {
+    if (kind === 'door' || kind === 'lamp') {
       setTimeout(function () {
         var v = V3(), HB = v && v.houseBlocks;
         if (!HB || typeof HB.switchState !== 'function') return;
@@ -341,20 +338,6 @@
       }, 500);
     }
   }
-  function checkRocker(key, attempt) {
-    setTimeout(function () {
-      var v = V3(), F = v && v.furniturePlay;
-      var sitting = false;
-      try {
-        var st = F && typeof F.state === 'function' ? F.state() : null;
-        var it = st && st.items ? st.items.filter(function (r) { return r.key === key; })[0] : null;
-        sitting = !!(it && it.sitting);
-      } catch (e) {}
-      if (sitting) { report('rocking_sit', { key: key }, '她坐上摇椅摇了一会儿'); return; }
-      if (attempt < 2) checkRocker(key, attempt + 1);   // 约 4s、10s 各看一次
-    }, attempt === 0 ? 4000 : 6000);
-  }
-
   var photoSig = null;
   function onPhotos(state) {
     try {
@@ -517,7 +500,51 @@
       sayLine(text, mood);
     }, wait);
   }
+  let furnitureSignature = null;
+  let sendingFurniture = false;
+  async function reportFurniture() {
+    const v = V3(), hb = v?.houseBlocks, play = v?.furniturePlay?.state();
+    if (document.hidden || sendingFurniture || !hb?.grid || !play?.ready || v.arrange?.on) return;
+    const house = hb.placedLayout().house;
+    const grouped = new Map();
+    const placed = hb.furnInstances();
+    const floorAt = ([x, y, z]) => x < house.x0 || x >= house.x1 || z < house.z0 || z >= house.z1
+      ? '屋外' : y >= house.loftY ? '二楼阁楼' : '一楼';
+    const interactive = new Map(play.items.map(r => [r.cell.join(','), r.kind]));
+    const uses = { rocker: '坐下轻摇、起身', tv: '开关电视、看节目、换台', cooker: '用电饭煲煮饭、盛饭、吃饭',
+      telescope: '晴夜用望远镜观星', lamp: '开灯、关灯', door: '开门、关门' };
+    function add(name, cell, use) {
+      const floor = floorAt(cell), key = JSON.stringify([floor, name, use]);
+      const item = grouped.get(key) || { floor, name, use, count: 0 };
+      item.count++; grouped.set(key, item);
+    }
+    const cells = new Set();
+    for (const { f, cell } of placed) {
+      const pos = cell.join(',');
+      cells.add(pos);
+      const features = [uses[interactive.get(pos)]];
+      if (f.photoSlots?.length) features.push('陈列照片');
+      if (f.id === 'shell_case') features.push('陈列收藏的贝壳');
+      if (f.id === 'kitchen_counter' && v.recipeDesk) features.push('查看食谱');
+      if (f.id === 'mini_fridge' && v.snackBar) features.push('从旁边的零食篮取零食');
+      add(f.label, cell, features.filter(Boolean).join('、'));
+    }
+    for (const r of play.items) {
+      if (!cells.has(r.cell.join(',')) && uses[r.kind])
+        add(({ door: '门', lamp: '灯' })[r.kind] || r.kind, r.cell, uses[r.kind]);
+    }
+    const items = [...grouped.values()];
+    const signature = JSON.stringify(items);
+    if (signature === furnitureSignature) return;
+    sendingFurniture = true;
+    try {
+      const out = await postJson('/event', { type: 'furniture_state', at: Date.now(), detail: { items } });
+      if (out.ok && out.data?.ok) furnitureSignature = signature;
+    } finally { sendingFurniture = false; }
+  }
+
   function pollState() {
+    reportFurniture().catch(e => warnOnce('furniture-state', String(e)));
     if (stateBusy) return;
     stateBusy = true;
     getJson('/state', 8000).then(function (r) {
@@ -992,7 +1019,7 @@
     setInterval(uiTick, UI_TICK_MS);
     try { checkWeather(); } catch (e) {}
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden) { try { pollState(); } catch (e) {} }
+      if (!document.hidden) { furnitureSignature = null; try { pollState(); } catch (e) {} }
     });
     bridge.ready = true;
   }
