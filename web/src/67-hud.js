@@ -123,7 +123,7 @@
       floorEl.append(U.el('button', { class: 'hud-floor', type: 'button', 'data-v': v, onclick: () => setFloor(v) }, label));
     }
     if (V3.follow) {
-      followBtn = U.el('button', { class: 'hud-floor hud-follow', type: 'button', title: '镜头跟着小鲸鱼走（再点一次停下）', 'aria-pressed': 'false',
+      followBtn = U.el('button', { class: 'hud-floor hud-follow', type: 'button', title: V3.characterText('镜头跟着小鲸鱼走（再点一次停下）'), 'aria-pressed': 'false',
         onclick: () => V3.follow.toggle() }, '跟随');
       floorEl.append(followBtn);
     }
@@ -254,7 +254,7 @@
       U.el('div', { class: 'hud-corner' },
         window.__V3_PLAY ? null : roundBtn('fb', fbOn() ? '退出反馈' : '反馈', fbOn() ? '关掉反馈工具' : '打开反馈工具：点模型的任何地方写意见', toggleFb),   // 小鲸鱼之家（只玩）没有反馈
         // 零食栏（69-snack-bar）、小店（69-snack-shop）：模块不在（工作台页）就不出按钮
-        V3.snackBar ? roundBtn('snack', '零食', '零食：拖一份给小鲸鱼吃', () => V3.snackBar.toggle()) : null,
+        V3.snackBar ? roundBtn('snack', '零食', V3.characterText('零食：拖一份给小鲸鱼吃'), () => V3.snackBar.toggle()) : null,
         V3.snackShop ? roundBtn('shop', '小店', '小店：卖贝壳、买零食', open('shop')) : null,
         roundBtn('settings', '设置', '设置', open('settings')),
         roundBtn('box', '收集盒', '收集盒', open('collection'))));
@@ -267,6 +267,14 @@
   V3.on('state', () => { syncFloors(); syncWx(); });
   V3.on('follow', () => syncFollow());
   V3.on('wx', () => syncWx());
+  V3.on('character:change', () => {
+    if (followBtn) followBtn.title = V3.characterText('镜头跟着小鲸鱼走（再点一次停下）');
+    if (btns.snack) {
+      const button = btns.snack.el;
+      button.title = V3.characterText('零食：拖一份给小鲸鱼吃');
+      button.setAttribute('aria-label', button.title);
+    }
+  });
   V3.on('game:settings', () => syncWx());
   V3.on('game:collect', () => {
     if (!H.mounted) return;

@@ -11,6 +11,7 @@
 //   · 日记：右下角「日记本」按钮打开，左侧按天列表、右侧全文；每次打开都重新拉，新日记自动出现。
 (function () {
   'use strict';
+  function characterText(template) { return window.V3?.characterText?.(template) ?? template; }
   var VERSION = '1.0.1';
   var ART_API = '/api/cabin/art';
   var SYNC_MS = 60000;
@@ -239,7 +240,7 @@
     today.rows.slice().sort(function (a, b) { return a.t - b.t || a.seq - b.seq; }).forEach(function (e) {
       if (!e || !Number.isFinite(e.t) || typeof e.text !== 'string') return;
       var row = document.createElement('li'), clock = document.createElement('time'), what = document.createElement('span');
-      clock.textContent = todayClock.format(e.t); what.textContent = e.text;
+      clock.textContent = todayClock.format(e.t); what.textContent = window.V3?.characterEventText?.(e) ?? e.text;
       row.append(clock, what); list.appendChild(row);
     });
     area.appendChild(list);
@@ -256,7 +257,7 @@
     diary.columns.hidden = active;
     diary.dayNav.forEach(function (b) { b.hidden = active; });
     diary.refresh.hidden = !active;
-    diary.title.textContent = active ? '今日小屋' : '她的日记本';
+    diary.title.textContent = active ? '今日小屋' : characterText('她的日记本');
     diary.todayBtn.textContent = active ? '回日记本' : '今日小屋';
     if (active) { diary.meta.textContent = ''; showToday(true); }
     else { today.generation++; renderDiaryBody(); }
@@ -271,7 +272,7 @@
     if (!diary.entries.length) {
       var empty = document.createElement('div');
       empty.className = 'cg-diary-empty';
-      empty.textContent = '她还没写日记。今晚 23:30 写完就会出现在这里。';
+      empty.textContent = characterText('她还没写日记。今晚 23:30 写完就会出现在这里。');
       diary.list.appendChild(empty);
       return;
     }
@@ -298,7 +299,7 @@
     if (!d) {
       var hint = document.createElement('div');
       hint.className = 'cg-diary-hint';
-      hint.textContent = '左边选一天，看她那天写了什么。';
+      hint.textContent = characterText('左边选一天，看她那天写了什么。');
       diary.body.appendChild(hint);
     } else {
       var h = document.createElement('div');
@@ -348,17 +349,17 @@
     btn.type = 'button';
     btn.className = 'cg-diary-toggle';
     btn.textContent = diaryButtonText();
-    btn.title = '翻她的日记本';
+    btn.title = characterText('翻她的日记本');
     btn.addEventListener('click', function () { openDiary(); });
     root.appendChild(btn);
 
     var panel = document.createElement('aside');
     panel.className = 'cg-diary-panel';
-    panel.setAttribute('aria-label', '她的日记本');
+    panel.setAttribute('aria-label', characterText('她的日记本'));
     var head = document.createElement('div');
     head.className = 'cg-diary-head';
     var title = document.createElement('strong');
-    title.textContent = '她的日记本';
+    title.textContent = characterText('她的日记本');
     var meta = document.createElement('span');
     meta.className = 'cg-diary-meta';
     var close = document.createElement('button');
@@ -374,7 +375,7 @@
     body.className = 'cg-diary-body';
     var hint = document.createElement('div');
     hint.className = 'cg-diary-hint';
-    hint.textContent = '左边选一天，看她那天写了什么。';
+    hint.textContent = characterText('左边选一天，看她那天写了什么。');
     body.appendChild(hint);
     cols.appendChild(list); cols.appendChild(body);
 
@@ -399,6 +400,15 @@
     root.appendChild(panel);
     host.appendChild(root);
 
+    function refreshIdentity() {
+      btn.title = characterText('翻她的日记本');
+      panel.setAttribute('aria-label', characterText('她的日记本'));
+      if (!today.active) { title.textContent = characterText('她的日记本'); renderDiaryBody(); }
+      else renderToday();
+      renderDiaryList();
+    }
+    window.V3?.on('character:change', refreshIdentity);
+    window.V3?.on('game:start', refreshIdentity);
     diary.root = root; diary.btn = btn; diary.panel = panel;
     diary.list = list; diary.body = body; diary.meta = meta; diary.title = title;
     diary.columns = cols; diary.timeline = timeline; diary.todayBtn = todayBtn; diary.refresh = refresh; diary.dayNav = [prev, next, note];

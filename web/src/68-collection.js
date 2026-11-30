@@ -100,7 +100,7 @@
     if (tab === 'fish') {
       const progress = fishPage.refresh();
       head.num.textContent = `已观察 ${progress.known} / ${progress.total}`;
-      head.bar.style.width = (Number.isFinite(progress.known) ? 100 * progress.known / progress.total : 0) + '%'; head.sub.textContent = '小鲸鱼的潮池手记'; return;
+      head.bar.style.width = (Number.isFinite(progress.known) ? 100 * progress.known / progress.total : 0) + '%'; head.sub.textContent = V3.characterText('小鲸鱼的潮池手记'); return;
     }
     const c = counts(), ks = kinds();
     head.num.textContent = `已找到 ${c.kinds} / ${c.total}`;

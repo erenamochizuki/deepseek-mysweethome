@@ -10,7 +10,7 @@
     { key: 'notes', label: '小记', max: 2000, hint: '口味、火候，或下次想试的变化' }
   ];
   const button = (label, action, style = '') => el('button', { type: 'button', class: style, onclick: action }, label);
-  const byline = recipe => (recipe.source === 'assistant' ? '她学会的' : '玩家记下的');
+  const byline = recipe => (recipe.source === 'assistant' ? V3.characterText('她学会的') : '玩家记下的');
   const dateLabel = value => value ? new Date(value).toLocaleDateString('zh-CN') : '';
   async function request(path, options) {
     if (location.protocol === 'file:') throw Error(unavailable);
@@ -72,7 +72,7 @@
           if (!total) {
             list.append(el('div', { class: 'recipe-empty' }, el('span', { class: 'recipe-open-icon', 'aria-hidden': 'true' }),
               el('strong', {}, query ? '没找到这道菜' : '第一页还空着'),
-              el('p', {}, query ? '换个菜名或食材再找找。' : '记下第一道菜吧。她在 QQ 里学会的做法也会收在这里。')));
+              el('p', {}, query ? '换个菜名或食材再找找。' : V3.characterText('记下第一道菜吧。她在 QQ 里学会的做法也会收在这里。'))));
           }
           for (const recipe of recipes) {
             const row = button('', () => showRecipe(recipe.id), 'recipe-row');

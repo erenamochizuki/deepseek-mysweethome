@@ -1,6 +1,7 @@
 /* 64-bubble.css — 小鲸鱼头顶的对话气泡（V3.bubble，SPEC-4 §4）。HTML 层，不画进画布；ui=0（body.ui-off）时照样显示。
    结构：.v3-bubbles（fixed 0×0 层）> .v3-bb（translate 到锚点 + 按距离缩放，原点 = 尾巴尖）> .v3-bb-pop（弹出动画）> 框 + 尾巴 */
 .v3-bubbles { position: fixed; left: 0; top: 0; width: 0; height: 0; overflow: visible; pointer-events: none; z-index: 12; }
+.v3-actor-name { position: absolute; width: max-content; max-width: min(70vw, 24em); padding: 2px 8px; border-radius: 8px; color: white; background: rgba(26, 42, 58, .8); font: 600 14px/1.4 system-ui, sans-serif; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .v3-bb { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; --bb-edge: #6fc3f5; }
 .v3-bb.off { visibility: hidden; }
 .v3-bb-pop { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }

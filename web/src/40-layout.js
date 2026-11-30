@@ -3,7 +3,7 @@
 (function (V3) {
   'use strict';
   // rect: x0..x1 (west→east), z0..z1 (north→south), h = 高度（家具：离所在楼层地面；场地：0）
-  const R = (id, label, x0, z0, x1, z1, h, extra) => Object.assign({ id, label, x0, z0, x1, z1, h }, extra || {});
+  const R = (id, label, x0, z0, x1, z1, h, extra) => Object.assign({ id, get label() { return V3.characterText(label); }, x0, z0, x1, z1, h }, extra || {});
   const L = {
     version: 2,
     girlH: 1.3,                                   // 小鲸鱼身高（比例参考）

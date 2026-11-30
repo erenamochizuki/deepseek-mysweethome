@@ -51,6 +51,9 @@
     { key: 'leisureMax', label: '自己找事做·最长时长', type: 'range', min: 0.5, max: 30, step: 0.5, unit: '分钟', group: '消遣', def: 5 },
     { key: 'washNow', label: '现在就冲一波', type: 'button', group: '海边', action: 'washNow' },
     { key: 'reset', label: '清空收集', type: 'button', group: '海边', action: 'reset', confirm: '确定清空所有收集吗？设置不会变。' },
+    { key: 'girlName', label: '名字', type: 'text', maxLength: 32, group: '角色', def: '小鲸鱼' },
+    { key: 'girlPronoun', label: '代称', type: 'text', maxLength: 16, group: '角色', def: '她' },
+    { key: 'showGirlName', label: '头顶显示名字', type: 'toggle', group: '角色', def: false },
     { key: 'powerSaving', label: '节能模式', type: 'toggle', group: '运行', def: true,
       hint: '开启时，切换标签页或最小化窗口会暂停小屋活动。关闭后，小屋会继续在后台运行。' },
     { key: 'mcTextureMode', label: '纹理模式', type: 'select', group: '房子', def: 'builtin',
@@ -65,6 +68,7 @@
   const fresh = () => ({ beach: [], found: {}, nextWash: 0, seq: 0, firstDone: false, stats: { washes: 0, hits: 0, misses: 0 } });
   const field = (k) => SCHEMA.find(f => f.key === k && f.type !== 'button');
   const norm = (f, v) => {
+    if (f.type === 'text') return typeof v === 'string' && v.trim() ? Array.from(v.trim()).slice(0, f.maxLength).join('') : f.def;
     if (f.type === 'toggle') return !!v;
     if (f.type === 'select') return f.options.some(o => o[0] === v) ? v : f.def;
     v = Number(v); if (!Number.isFinite(v)) v = f.def;
@@ -119,6 +123,7 @@
     if (k === 'powerSaving') store.set(k, S[k]);
     else save();
     V3.emit('game:settings', { key: k, value: S[k] });
+    if (k === 'girlName' || k === 'girlPronoun') V3.emit('character:change');
     return S[k];
   };
   G.action = (k) => k === 'washNow' ? G.washNow() : k === 'reset' ? G.reset() : null;

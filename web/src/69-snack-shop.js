@@ -48,7 +48,7 @@
   function renderBuy() {
     const M = V3.snackModels, have = new Map();
     for (const s of inv().snacks) have.set(s.sku, (have.get(s.sku) || 0) + 1);
-    body.append(U.el('div', { class: 'shop-hint' }, '买来的零食放进冰箱上的零食篮，点 HUD 的「零食」拖一份给她吃。杯装的能喝三口，喝完的空杯扔进门廊垃圾桶还能换 1 贝币。'));
+    body.append(U.el('div', { class: 'shop-hint' }, V3.characterText('买来的零食放进冰箱上的零食篮，点 HUD 的「零食」拖一份给她吃。杯装的能喝三口，喝完的空杯扔进门廊垃圾桶还能换 1 贝币。')));
     const stock = CAT().list, groups = Object.fromEntries(Object.keys(CAT().shelves).map(key => [key, stock.filter(item => item.category === key)]));
     const filterButton = (key, label) => U.el('button', { type: 'button', 'data-shelf': key, 'aria-pressed': String(shelf === key), onclick: () => {
       shelf = key; render(); body.scrollTop = 0; body.querySelector('.shop-filters [aria-pressed="true"]').focus({preventScroll:true});

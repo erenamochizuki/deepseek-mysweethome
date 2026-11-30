@@ -213,7 +213,7 @@ try {
     const actor=V3.actor;actor.cancelBehavior('test-reset');actor.place(-2.4,-7.5,0,1);
     const calls=window.__tankInviteCalls={chat:0,snapshot:0,feed:0,start:actor.pos};
     const originalChat=window.__cabinBridge, snapshot=HTMLCanvasElement.prototype.toDataURL, feed=V3.shallows.feedIfNeededToday;
-    window.__cabinBridge={api:{chat:()=>{calls.chat++;return Promise.reject(new Error('unexpected model chat'));}}};
+    window.__cabinBridge={api:{shareTankPhoto:async image=>{calls.shared=image;return {qqSent:true};},chat:()=>{calls.chat++;return Promise.reject(new Error('unexpected model chat'));}}};
     HTMLCanvasElement.prototype.toDataURL=function(type,...args){if(type==='image/jpeg')calls.snapshot++;return snapshot.call(this,type,...args);};
     V3.shallows.feedIfNeededToday=()=>{calls.feed++;return feed();};
     window.__tankInviteRestore=()=>{window.__cabinBridge=originalChat;HTMLCanvasElement.prototype.toDataURL=snapshot;V3.shallows.feedIfNeededToday=feed;};
@@ -231,7 +231,8 @@ try {
   assert.equal(visit.phase,'action',JSON.stringify(visit));
   assert.ok(Math.hypot(visit.pos[0]-visit.start[0],visit.pos[2]-visit.start[2])>.05,JSON.stringify(visit));
   assert.equal(visit.chat,0,'web invitation must not call the model');
-  assert.equal(visit.snapshot,0,'web invitation must not take a JPEG');
+  await wait(()=>window.__tankInviteCalls.shared?.startsWith('data:image/jpeg;base64,'));
+  assert.ok(await page.evaluate(()=>window.__tankInviteCalls.snapshot>=1));
   assert.equal(visit.feed,1,'manual visit uses the same single arrival feed check');
   await page.waitForFunction(before=>V3.shore.shore().fish.some((f,i)=>f.fed!==before[i]),{timeout:10000},fedBefore);
   assert.equal(await page.evaluate(before=>V3.shore.shore().fish.filter((f,i)=>f.fed!==before[i]).length,fedBefore),1);

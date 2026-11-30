@@ -8,6 +8,7 @@
     returnFish: {az:-1.03,el:.57,dist:2.1,width:1.15,height:.76},
     artDesk: { az: 1.3, el: .85, dist: 2.9, width: 2.35, height: 1.7, center: [0, .12, .56] },
     recipeDesk: { az: -.16, el: .24, dist: 2.6, width: 1.35, height: 1.7, center: [0, .9, .12] },
+    windowGarden: { az: Math.PI + .10, el: .27, dist: 1.45, width: .60, height: .66, center: [0, .22, 0] },
   };
   const aim = new THREE.Vector3();
   let tracking = null;
