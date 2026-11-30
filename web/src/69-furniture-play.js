@@ -189,6 +189,9 @@
     r.yaw = Math.PI - V3.furnMc.FACING_Y[facing] * Math.PI / 180;
     r.cell = cell.slice(); pickTag(mesh, r);
   }
+  function rockerResult(r, ok, text) {
+    V3.emit?.('game:cabin-event', { type: ok ? 'rocking_sit' : 'rocking_failed', detail: { key: r.key }, text });
+  }
   async function sit(r) {
     const a = V3.actor;
     if (!a || !a.sit || !r.pivot) return false;
@@ -196,14 +199,15 @@
     const owner = live, ticket = ++r.ticket, forward = V3.furnMc.rotate([0, 0, -1], r.facing);
     const targets = [1.05, 1.4].map(d => [r.cell[0] + 0.5 + forward[0] * d, r.cell[1], r.cell[2] + 0.5 + forward[2] * d]);
     const p = targets.find(p => !V3.nav || !V3.nav.walkable || V3.nav.walkable(p[0], p[2], p[1]));
-    if (!p) { tell('椅子前面没有落脚的地方，挪开挡路的家具再试试。'); return false; }
+    if (!p) { rockerResult(r, false, '摇椅前没有落脚处，这次没能坐下'); tell('椅子前面没有落脚的地方，挪开挡路的家具再试试。'); return false; }
     r.walking = true; drawPanel(true);
     const ok = await a.goto(p[0], p[2], p[1], { run: true });   // 你叫她过来坐：跑着来（2026-11-14）
     if (owner !== live || r.ticket !== ticket) return false;
     r.walking = false;
-    if (!ok) { tell(V3.characterText('小鲸鱼暂时走不到这把摇椅前。')); drawPanel(true); return false; }
+    if (!ok) { rockerResult(r, false, '这次没能走到摇椅前'); tell(V3.characterText('小鲸鱼暂时走不到这把摇椅前。')); drawPanel(true); return false; }
     const anchor = () => { r.pivot.updateMatrixWorld(true); return { position: r.pivot.localToWorld(new THREE.Vector3(0, -0.28, -0.02)).toArray(), yaw: r.yaw, tilt: -r.pivot.rotation.x }; };   // 她面朝椅子的 −z（朝向差半圈），同一个前后摇在她自己的坐标里是反号
     r.sitting = !!a.sit(Object.assign(anchor(), { seconds: 20, text: '在这里摇一会儿，看看海。', anchor, onEnd: () => { r.sitting = false; r.pivot.rotation.x = 0; drawPanel(true); } }));
+    rockerResult(r, r.sitting, r.sitting ? '她坐上摇椅摇了一会儿' : '当前角色没能做出坐姿');
     if (!r.sitting) tell('这个角色的骨骼暂时不支持坐姿，可以换回小鲸鱼再试。');
     drawPanel(true); return r.sitting;
   }
