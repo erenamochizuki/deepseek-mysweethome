@@ -4,6 +4,15 @@
   const V3 = window.V3 = window.V3 || {};
   V3.BUILD = window.__V3_BUILD || 'dev';
   V3.PAGE = window.__V3_PAGE || 'dev';
+  // Format authored interface copy only. A single pass keeps names containing 她 or 小鲸鱼 literal.
+  V3.characterText = template => template.replace(/小鲸鱼|她/g, word =>
+    (word === '小鲸鱼' ? V3.game?.S?.girlName : V3.game?.S?.girlPronoun) || word);
+  // Localize only the subject of authored activity records. Titles, chat and diary entries are verbatim.
+  V3.characterEventText = event => {
+    const text = String(event.text || event.type || '');
+    if (!/^(shell_collect|trash_collect|shell_place|shell_return|window_display|snack_eat|garden_water|chime_.*|tray_arrange|tv_.*|rice_.*|rocking_sit|activity_done|activity_start|sit_porch|stargaze|tank_invite|poke)$/.test(event.type)) return text;
+    return text.replace(/^(她|哥哥喂她|你喂她|你戳了戳她|主人邀请她)/, subject => V3.characterText(subject));
+  };
   V3.backgroundPaused = () => !!window.document?.hidden && V3.game?.S?.powerSaving !== false;
   window.__errors = window.__errors || [];
   window.__READY = false;

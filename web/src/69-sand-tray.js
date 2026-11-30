@@ -282,7 +282,7 @@
     if (!E) return;
     if (!r.ok) {
       E.status.textContent = '';
-      toast(r.code === 'tray_changed' ? '展示盒刚被改过（可能是小鲸鱼摆的），已换成最新的样子。' : r.error, '#f5aa73');
+      toast(r.code === 'tray_changed' ? V3.characterText('展示盒刚被改过（可能是小鲸鱼摆的），已换成最新的样子。') : r.error, '#f5aa73');
       E.dirty = false; E.rev = -1; load();
       return;
     }

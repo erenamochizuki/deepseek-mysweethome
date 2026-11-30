@@ -92,7 +92,7 @@
   function open({telescopeKey}={}) {
     const why=reason(); if(why) { V3.hud?.toast(why); return false; }
     if(!V3.furniturePlay?.atTelescope?.(telescopeKey) || !V3.actor?.behavior?.together) {
-      V3.hud?.toast('等小鲸鱼在望远镜旁坐好，再一起看星星。'); return false;
+      V3.hud?.toast(V3.characterText('等小鲸鱼在望远镜旁坐好，再一起看星星。')); return false;
     }
     if(live) return true;
     const cv=el('canvas',{'aria-label':'星空',tabIndex:0});
@@ -104,7 +104,7 @@
     const date=el('small'), heading=el('header',{},el('div',{},el('h2',{},'阁楼星空'),date),back);
     const list=el('div',{class:'sv-list'}), menu=el('details',{class:'sv-index'},el('summary',{},'今晚能看到'),list);
     const reset=el('button',{type:'button',class:'sv-reset',onclick:resetPose},'回到默认视角');
-    const share=el('button',{type:'button',class:'sv-share',onclick:shareCurrent},'让小鲸鱼也看一眼');
+    const share=el('button',{type:'button',class:'sv-share',onclick:shareCurrent},V3.characterText('让小鲸鱼也看一眼'));
     const all=el('input',{type:'checkbox'}), tools=el('div',{class:'sv-tools'},el('label',{class:'sv-switch'},all,'星座连线'),menu,
       el('div',{class:'sv-actions'},reset,share));
     const chinese=el('strong'), latin=el('i'), detail=el('small');
@@ -181,7 +181,7 @@
     async function shareCurrent() {
       if(share.disabled || live!==view)return;
       share.disabled=true;
-      share.textContent='小鲸鱼正在看…';
+      share.textContent=V3.characterText('小鲸鱼正在看…');
       share.setAttribute('aria-busy','true');
       try {
         const bridge=window.__cabinBridge?.api;
@@ -190,14 +190,14 @@
         quote.hidden=true;
         layoutDirty=namesDirty=true;wake();
         const result=await bridge.shareStarChart(image);
-        if(!result?.ok || !result.reply)throw new Error('小鲸鱼还没有回话，请稍后再试。');
+        if(!result?.ok || !result.reply)throw new Error(V3.characterText('小鲸鱼还没有回话，请稍后再试。'));
         if(live!==view)return;
-        quote.dataset.speaker=result.qqSent ? '小鲸鱼 · 已发到 QQ 私聊' : '小鲸鱼';
+        quote.dataset.speaker=result.qqSent ? V3.characterText('小鲸鱼 · 已发到 QQ 私聊') : V3.characterText('小鲸鱼');
         quote.textContent=result.reply;
-        share.textContent='再给她看一眼';
+        share.textContent=V3.characterText('再给她看一眼');
       } catch(error) {
         if(live!==view)return;
-        quote.dataset.speaker=error.reply ? '小鲸鱼 · QQ 发送未确认' : '分享星图';
+        quote.dataset.speaker=error.reply ? V3.characterText('小鲸鱼 · QQ 发送未确认') : '分享星图';
         quote.textContent=[error.reply,error.message || '这次没有送达星图，请再试一次。'].filter(Boolean).join('\n\n');
         share.textContent='重新发送星图';
       } finally {
@@ -559,13 +559,13 @@
   const failure=(error,text)=>({ok:false,error,text});
   const scopeFailure={
     timeout:['telescope_timeout','还没走到目镜前，这次没能拍到星空。'],
-    busy:['girl_busy','小鲸鱼正忙着，等她停下来再叫她一起看。'],
+    busy:['girl_busy',V3.characterText('小鲸鱼正忙着，等她停下来再叫她一起看。')],
     'missing-furniture':['telescope_unavailable','小屋里没有可用的望远镜。'],
-    unreachable:['telescope_unreachable','小鲸鱼走不到望远镜那边。'],
-    'navigation-unavailable':['telescope_unreachable','现在无法为小鲸鱼找到去望远镜的路。'],
-    blocked:['stargaze_blocked','小鲸鱼现在不方便过来。'],
+    unreachable:['telescope_unreachable',V3.characterText('小鲸鱼走不到望远镜那边。')],
+    'navigation-unavailable':['telescope_unreachable',V3.characterText('现在无法为小鲸鱼找到去望远镜的路。')],
+    blocked:['stargaze_blocked',V3.characterText('小鲸鱼现在不方便过来。')],
     hidden:['page_hidden','小屋页面在后台，请先把它切回前台。'],
-    'actor-not-ready':['actor_unavailable','小鲸鱼还没准备好。'],
+    'actor-not-ready':['actor_unavailable',V3.characterText('小鲸鱼还没准备好。')],
   };
   function encode(canvas) {
     for(const [type,quality] of [['image/png'],['image/jpeg',.94],['image/jpeg',.82],['image/jpeg',.68]]) {
@@ -628,7 +628,7 @@
     if(why)return failure(...(scopeFailure[why] || ['stargaze_interrupted','这次看星星在到达目镜前中断了。']));
     const at=actor.behavior, telescope=furniture.state().items.find(r=>r.kind==='telescope' && r.gazing);
     if(V3.actor!==actor || at?.kind!=='stargaze' || at.phase!=='action' || !telescope)
-      return failure('stargaze_interrupted','小鲸鱼已经离开目镜，这次没有拍到星空。');
+      return failure('stargaze_interrupted',V3.characterText('小鲸鱼已经离开目镜，这次没有拍到星空。'));
     try { return snapshot(telescope); }
     catch(e) {
       V3.err('stargaze screenshot: '+(e?.message || e));

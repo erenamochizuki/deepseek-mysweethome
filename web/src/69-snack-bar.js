@@ -203,18 +203,18 @@
   let feeding = false;
   function busyText(a) {
     const b = a && a.behavior;
-    if (!a) return '小鲸鱼还没出来。';
-    if (a.resting || (b && b.kind === 'sleep')) return '她睡着了，明天再给她吧。';
-    if (b && b.kind === 'eat') return '她正在吃饭呢。';
-    if (b && !a.seated) return '她正忙着，等她坐下再喂吧。';
-    if (a.held) return '布置的时候不能喂她。';
-    return '她现在不方便吃，等一会儿吧。';
+    if (!a) return V3.characterText('小鲸鱼还没出来。');
+    if (a.resting || (b && b.kind === 'sleep')) return V3.characterText('她睡着了，明天再给她吧。');
+    if (b && b.kind === 'eat') return V3.characterText('她正在吃饭呢。');
+    if (b && !a.seated) return V3.characterText('她正忙着，等她坐下再喂吧。');
+    if (a.held) return V3.characterText('布置的时候不能喂她。');
+    return V3.characterText('她现在不方便吃，等一会儿吧。');
   }
   // feed(uid, by, { facePoint }) → Promise<{ ok, error?, emptied? }>
   async function feed(uid, by = 'player', o = {}) {
     const sn = snacks().find((x) => x.uid === uid), s = sn && CAT().get(sn.sku), a = V3.actor;
     if (!sn || !s) return { ok: false, error: '这份零食已经没有了' };
-    if (feeding) return { ok: false, error: '她嘴里还有呢，等她吃完这口。' };
+    if (feeding) return { ok: false, error: V3.characterText('她嘴里还有呢，等她吃完这口。') };
     if (I.serverV1) return { ok: false, error: '小屋服务还是旧版存档，吃零食要等它升级' };
     const drink = s.pack === 'cup';
     const sipping = drink && s.sip !== 'spoon';
@@ -304,15 +304,17 @@
     bar = U.el('div', { class: 'snk-bar hide', role: 'region', 'aria-label': '零食篮' },
       U.el('div', { class: 'snk-head' },
         U.el('span', { class: 'snk-title' }, '零食篮'), coinsEl,
-        U.el('span', { class: 'snk-tip' }, '按住一份拖到小鲸鱼身上'),
+        U.el('span', { class: 'snk-tip' }, V3.characterText('按住一份拖到小鲸鱼身上')),
         U.el('button', { type: 'button', class: 'snk-shop', onclick: () => V3.emit('game:open', 'shop:buy') }, '去小店'),
         U.el('button', { type: 'button', class: 'snk-x', 'aria-label': '收起零食栏', title: '收起', onclick: () => B.toggle(false) }, '✕')),
       list);
     document.body.append(bar);
   }
   let later = false;
+  V3.on('character:change', () => renderBar());
   function renderBar() {
     if (!bar || bar.classList.contains('hide')) return;
+    bar.querySelector('.snk-tip').textContent = V3.characterText('按住一份拖到小鲸鱼身上');
     if (drag) { later = true; return; }   // 拖着的那一格不能被重建掉（指针捕获会丢）：松手以后再刷新
     later = false;
     coinsEl.textContent = '贝币 ' + (inv() ? inv().coins : 0);
@@ -323,7 +325,7 @@
     for (const sn of items) {
       const s = CAT().get(sn.sku); if (!s) continue;
       const cup = s.pack === 'cup', src = M().icon(s.sku, { left: sn.left, size: H.iconPx(56) });
-      const el = U.el('button', { type: 'button', class: 'snk-item' + (cup ? ' cup' : ''), title: s.name + '：拖到小鲸鱼身上', 'aria-label': s.name },
+      const el = U.el('button', { type: 'button', class: 'snk-item' + (cup ? ' cup' : ''), title: s.name + V3.characterText('：拖到小鲸鱼身上'), 'aria-label': s.name },
         src ? U.el('img', { src, alt: '', draggable: 'false' }) : U.el('i', { class: 'snk-dot' }),
         U.el('span', { class: 'snk-name' }, s.name),
         U.el('span', { class: 'snk-left' + (cup ? ' lv' + sn.left : '') }, cup ? CAT().level(sn.left) : `${sn.left} ${s.unit}`));
@@ -347,7 +349,7 @@
       if (!drag.ghost && Math.hypot(ev.clientX - drag.x0, ev.clientY - drag.y0) < 6) return;
       if (!drag.ghost) {
         const src = M().icon(s.sku, { what: s.pack === 'cup' ? 'pack' : 'piece', left: sn.left, size: H.iconPx(64) });
-        drag.ghost = U.el('div', { class: 'snk-ghost' }, src ? U.el('img', { src, alt: '' }) : null, U.el('span', { class: 'snk-ghost-tip' }, '松手喂她'));
+        drag.ghost = U.el('div', { class: 'snk-ghost' }, src ? U.el('img', { src, alt: '' }) : null, U.el('span', { class: 'snk-ghost-tip' }, V3.characterText('松手喂她')));
         document.body.append(drag.ghost); el.classList.add('dragging');
       }
       drag.last = { clientX: ev.clientX, clientY: ev.clientY };
@@ -361,7 +363,7 @@
       if (d.raf) cancelAnimationFrame(d.raf);
       el.classList.remove('dragging');
       if (later) setTimeout(renderBar, 0);
-      if (!d.ghost) { toast('按住拖到小鲸鱼身上，就能喂她。', '#6fc3f5'); return; }
+      if (!d.ghost) { toast(V3.characterText('按住拖到小鲸鱼身上，就能喂她。'), '#6fc3f5'); return; }
       const hit = ev.type === 'pointerup' && overGirl({ clientX: ev.clientX, clientY: ev.clientY });
       if (!hit) { flyBack(d); return; }
       d.ghost.remove();

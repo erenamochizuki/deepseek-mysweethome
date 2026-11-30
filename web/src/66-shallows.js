@@ -123,10 +123,10 @@
     ['tank-changed','鱼缸状态变动打断了这次看鱼。'],
     ['weather','天气变化打断了这次看鱼。'],
     ['unreachable','当前路线走不到鱼缸边。'],
-    ['timeout','等她走到鱼缸边并转身超时了。'],
-    ['busy','小鲸鱼正在忙，暂时走不开。'],
+    ['timeout',V3.characterText('等她走到鱼缸边并转身超时了。')],
+    ['busy',V3.characterText('小鲸鱼正在忙，暂时走不开。')],
   ]);
-  function waitForTankAction(actor,timeoutMs=45000) {
+  function waitForTankAction(actor,options,timeoutMs=45000) {
     const end=performance.now()+timeoutMs;
     return new Promise(resolve=>{
       let timer, settled=false, phase='start';
@@ -151,8 +151,8 @@
       }
       V3.on('actor:behavior',onBehavior);
       try {
-        if(!actor.startBehavior('watch_tank',tankVisitOptions)){
-          return finish(V3.backgroundPaused()?'hidden':actor.behaviorAvailability('watch_tank',tankVisitOptions).reason || 'busy');
+        if(!actor.startBehavior('watch_tank',options)){
+          return finish(V3.backgroundPaused()?'hidden':actor.behaviorAvailability('watch_tank',options).reason || 'busy');
         }
         if(!settled)poll();
       } catch(e) {
@@ -160,20 +160,21 @@
       }
     });
   }
-  async function lookTank() {
+  async function lookTank(options=tankVisitOptions) {
+    if(tankCapturePending)return {ok:false,error:"girl_busy",text:V3.characterText("小鲸鱼正在拍鱼缸。")};
     if(!client.canShore())return {ok:false,error:'inventory_unavailable',text:'小屋存档还没读好，暂时看不了鱼缸。'};
     if(!watchTarget())return {ok:false,error:'tank_unavailable',text:residents().length?'鱼缸现在看不见，或天气不适合去看。':'鱼缸里还没有鱼。'};
-    const actor=V3.actor;if(!actor)return {ok:false,error:'actor_unavailable',text:'小鲸鱼还没准备好去看鱼缸。'};
+    const actor=V3.actor;if(!actor)return {ok:false,error:'actor_unavailable',text:V3.characterText('小鲸鱼还没准备好去看鱼缸。')};
     tankCapturePending=true;
     try {
-      const {reason,phase}=await waitForTankAction(actor);
+      const {reason,phase}=await waitForTankAction(actor,options);
       if(reason){
         const error=reason==='timeout'?'tank_timeout':reason==='unreachable'?'tank_unreachable':phase==='start'&&reason==='busy'?'girl_busy':'tank_interrupted';
         const text=tankFailureMessages.get(reason)||'这次看鱼动作还没完成就结束了。';
         return {ok:false,error,text,result:{reason,phase}};
       }
       const image=tankViewImage(actor);
-      if(!image)return {ok:false,error:'capture_failed',text:'小鲸鱼已经走到鱼缸边，但这次没拍到清楚的画面。',result:{phase}};
+      if(!image)return {ok:false,error:'capture_failed',text:V3.characterText('小鲸鱼已经走到鱼缸边，但这次没拍到清楚的画面。'),result:{phase}};
       return {ok:true,text:'这张画面是你站在鱼缸边、从自己眼前看到的现场。请根据画面描述确实看见的鱼和状态；看不清的就直说，不要用鱼类图鉴猜当前画面。',image,result:{fishCount:residents().length}};
     } finally {tankCapturePending=false;}
   }
@@ -181,7 +182,7 @@
     name:'fish_tank_view',
     description:'主人明确邀请你来看鱼缸时，从你走到缸边后的眼前视角看一张现场画面。只读；没有鱼、鱼缸不可见、天气不适合或你现在走不开时会拒绝。',
     parameters:{type:'object',properties:{},required:[]},
-    run:lookTank,
+    run:()=>lookTank(),
   });
   function setFish(holder, species, scale, form = 'base', uid) {
     if (holder.userData.species === species && holder.userData.form === form && holder.userData.unit===scale && holder.userData.individual===uid) return;
@@ -297,12 +298,24 @@
     ui.panel.dataset.subject='homeTank';
     if (live?.tank.visible) V3.shoreView?.focus('homeTank',live.tank);
   }
-  function inviteTankFromMenu() {
-    const actor=V3.actor;
-    if(typeof actor?.startBehavior!=='function')return ui.toast('小鲸鱼还没准备好过来看鱼。');
-    if(!actor.startBehavior('watch_tank',ownerTankVisit)) {
-      return ui.toast('小鲸鱼现在走不开，等她空下来再邀请她看看。');
+  let tankSharePending=false;
+  async function inviteTankFromMenu() {
+    if(tankSharePending || tankCapturePending)return;
+    const bridge=window.__cabinBridge?.api;
+    if(!bridge?.shareTankPhoto){
+      if(!V3.actor?.startBehavior('watch_tank',ownerTankVisit))return ui.toast(V3.characterText('小鲸鱼现在走不开。'));
+      return ui.toast(V3.characterText('已邀请她过来看鱼；连接 QQ 助手的小屋支持分享照片。'));
     }
+    tankSharePending=true;
+    try {
+      ui.toast(V3.characterText('等她走到缸边拍一张照片…'));
+      const photo=await lookTank(ownerTankVisit);
+      if(!photo.ok)return ui.toast(photo.text);
+      await bridge.shareTankPhoto(photo.image);
+      ui.toast(V3.characterText('鱼缸照片和她的回复已发到 QQ 私聊。'));
+    } catch(error) {
+      ui.toast(error.message || '这次分享鱼缸照片失败了。');
+    } finally {tankSharePending=false;}
   }
   function residentPicker(school, fish, body) {
     const el=tankEl, label=el('span',{id:'tank-picker-label'},'鱼缸住户');
@@ -363,7 +376,7 @@
       if(island)body.append(el('p',{class:'tank-growth'},island.description));
       const care=el('div',{class:'tank-care'});body.append(care);
       button('喂食',()=>ui.save('shore_fish',{uid:fish.uid,action:'feed'},null,()=>startMeal(fish.uid)),!spot,care);
-      button('请她看看鱼缸',inviteTankFromMenu,!spot || typeof V3.actor?.startBehavior!=='function',care);
+      button(V3.characterText('请她看看鱼缸'),inviteTankFromMenu,!spot || typeof V3.actor?.startBehavior!=='function',care);
       const input=el('input',{type:'text',maxlength:'24',value:fish.name,placeholder:'给这条鱼起名','aria-label':'鱼的名字'});
       const edit=el('div',{class:'tank-edit'},input);body.append(edit);
       const change=(action,extra,msg)=>ui.save('shore_fish',{uid:fish.uid,action,...extra},msg);
@@ -448,8 +461,8 @@
       if (await ui.save('shore_watch', {epoch,kind:species,index}, null)) ui.toast(label + ' · ' + description);
       V3.actor?.say?.('看，那尾' + label + '游过去了。');
     };
-    if (V3.actor?.watchReef?.({point, locate, valid, seen})) ui.toast('小鲸鱼正往岸边走，一起看看那群鱼。');
-    else ui.toast('她现在走不开，等她空下来再点鱼。');
+    if (V3.actor?.watchReef?.({point, locate, valid, seen})) ui.toast(V3.characterText('小鲸鱼正往岸边走，一起看看那群鱼。'));
+    else ui.toast(V3.characterText('她现在走不开，等她空下来再点鱼。'));
   }
   function openFriend(){
     const visit=live?.visit;if(!visit || !live.guest.visible)return;
@@ -498,8 +511,8 @@
   }
   function beachMenu({ text, button }) {
     const phase = V3.actor?.water, epoch=rules.encounter(Date.now()), visitor=rules.fishAt(epoch)==='dolphin';
-    text(closed() ? '雷雨来了，先不上水。' : V3.actor?.watchingReef ? '她正和你一起看远礁鱼群。' : phase === 'watch' ? '她在岸边陪你看鱼。' : phase === 'approach' ? '她正在去下水点的路上。' : phase === 'back' ? '她正沿原路回岸。' : visitor ? '一只小海豚在湾里探头。等它游到金圈里，就能和它打个招呼。' : '白环圈出抄网的位置。圈变金时，点鱼或按「抄网」。');
-    if (!phase) button('邀请她去浅海', () => { if (!V3.actor?.startWater()) ui.toast('她现在走不开，或没有通往岸边的路。'); ui.redraw(); }, closed());
+    text(closed() ? '雷雨来了，先不上水。' : V3.actor?.watchingReef ? V3.characterText('她正和你一起看远礁鱼群。') : phase === 'watch' ? V3.characterText('她在岸边陪你看鱼。') : phase === 'approach' ? V3.characterText('她正在去下水点的路上。') : phase === 'back' ? V3.characterText('她正沿原路回岸。') : visitor ? '一只小海豚在湾里探头。等它游到金圈里，就能和它打个招呼。' : '白环圈出抄网的位置。圈变金时，点鱼或按「抄网」。');
+    if (!phase) button(V3.characterText('邀请她去浅海'), () => { if (!V3.actor?.startWater()) ui.toast(V3.characterText('她现在走不开，或没有通往岸边的路。')); ui.redraw(); }, closed());
     else {
       if (phase === 'swim') button(V3.actor.floating ? '继续游' : '漂一会儿', () => { V3.actor.floatWater(); ui.redraw(); });
       button(phase === 'approach' ? '取消邀请' : V3.actor?.watchingReef ? '结束观察' : '上岸', () => V3.actor.leaveWater(), phase === 'back');
@@ -513,7 +526,7 @@
   ui.register('swimPost', '救生圈 · 浅海 / 抄网 / 鱼缸', () => ui.open('浅海下水点', beachMenu));
   ui.register('netFish', '浅海来客 · 看看它', net, () => !!live && !closed() && client.canShore() && ui.shore().lastCatch < rules.encounter(Date.now()));
   ui.register('returnFish','熟悉的身影 · 看看它',openFriend,()=>!!live?.guest.visible && !closed());
-  ui.register('reefWatch', '远礁鱼群 · 邀小鲸鱼到岸边观察', watchReef, () => !!live && !closed() && client.canShore());
+  ui.register('reefWatch', V3.characterText('远礁鱼群 · 邀小鲸鱼到岸边观察'), watchReef, () => !!live && !closed() && client.canShore());
   ui.register('homeTank', '小屋鱼缸 · 看看住户', openTank, () => !!currentBerth());
   const meshOf = (geometry, color) => new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({ color, roughness:.82 }));
   // Source vessel measures .4 x .225 x .23 world units. The last size is exactly two floor cells.

@@ -149,6 +149,7 @@
     const sc = U.lerp(1, P.farScale, U.smooth(P.near, P.far, p.dist)) * (Math.min(rect.width, rect.height) < P.smallScreen ? P.smallScale : 1);
     let left = U.clamp(-b.bw / 2, (rect.left + P.margin - p.x) / sc, (rect.right - P.margin - p.x) / sc - b.bw);
     left = Math.round(U.clamp(left, P.tailInset - b.bw, -P.tailInset));
+    if (b.anchor === headAnchor && nameTag && !nameTag.hidden) p.y -= nameTag.offsetHeight + 3;
     const top = p.y - (10 + b.bh) * sc;
     const below = top < rect.top + P.flipTop + (b.below ? 8 : 0);
     if (below !== b.below) { b.below = below; b.el.classList.toggle('below', below); }
@@ -159,18 +160,37 @@
     b.el.classList.remove('off');
     if (DEBUG) mark(b, v, p, cam, rect);
   };
+  let nameTag = null;
+  function placeName(cam, rect) {
+    const actor = V3.actor;
+    let root = actor?.root;
+    let shown = !!(V3.game?.S.showGirlName && root && rect);
+    for (; shown && root; root = root.parent) shown = root.visible;
+    const point = shown && projectTo(actor.head(), cam, rect, _p);
+    if (!point?.visible) { if (nameTag) nameTag.hidden = true; return; }
+    if (!nameTag) {
+      nameTag = document.createElement('div');
+      nameTag.className = 'v3-actor-name';
+      ensureLayer().appendChild(nameTag);
+    }
+    nameTag.hidden = false;
+    const name = V3.game.S.girlName;
+    if (nameTag.textContent !== name) nameTag.textContent = name;
+    nameTag.style.transform = 'translate(' + point.x + 'px,' + point.y + 'px) translate(-50%, -100%)';
+  }
   const run = () => {
-    if (!map.size) return;
+    if (!map.size && !V3.game?.S.showGirlName && !nameTag) return;
     const R = V3.R, cam = R && R.camera, cv = R && R.canvas;
     let rect = null;
     if (cam && cv && cv.isConnected) { cam.updateMatrixWorld(); rect = cv.getBoundingClientRect(); }
+    placeName(cam, rect);
     const now = performance.now();
     try { for (const b of [...map.values()]) place(b, now, cam, rect); }
     catch (e) { if (!warned) { warned = true; V3.err('bubble: ' + (e && e.message || e)); } }
   };
   const tick = () => { queued = false; run(); };
   // 'frame' 里只排一个微任务：等这一帧的 R.render 跑完再投影（相机、角色、控制器都已是这一帧的最终值）
-  V3.on('frame', () => { if (map.size && !queued) { queued = true; queueMicrotask(tick); } });
+  V3.on('frame', () => { if ((map.size || V3.game?.S.showGirlName || (nameTag && !nameTag.hidden)) && !queued) { queued = true; queueMicrotask(tick); } });
   V3.on('resize', run);          // 01-render 先改相机 aspect 再发 'resize'
   V3.on('model', clear);         // 换模型 → 旧锚点作废
 

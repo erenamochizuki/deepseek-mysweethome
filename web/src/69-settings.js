@@ -20,6 +20,17 @@
   }
   const hintEl = (f) => (f.hint ? U.el('div', { class: 'set-hint' }, f.hint) : null);
   const getVal = (k) => (G().get ? G().get(k) : (G().S || {})[k]);
+  function syncCharacterLabels() {
+    if (!card) return;
+    for (const { f } of ctrls) {
+      const row = card.querySelector('[data-key="' + f.key + '"]');
+      for (const [selector, template] of [['.set-label', f.label], ['.set-hint', f.hint]]) {
+        if (!template || !/小鲸鱼|她/.test(template)) continue;
+        const node = row?.querySelector(selector);
+        if (node) node.textContent = V3.characterText(template);
+      }
+    }
+  }
   function syncAll() { if (!card) return; for (const c of ctrls) c.sync(getVal(c.f.key)); syncNow(); }
 
   // ---- 右边的数值可以直接改（2026-11-12）：输入框本身是 00-core 的 U.numField（「角色」页的模型设置也用它）----
@@ -38,6 +49,15 @@
     ctrls.push({ f, sync: (v) => { if (Math.abs(num(inp.value) - num(v)) > 1e-9) inp.value = v; val.sync(v); fill(); } });
     return U.el('div', { class: 'set-row set-r-range', 'data-key': f.key },
       U.el('label', { class: 'set-label', for: id }, f.label), inp, val.el, hintEl(f));
+  }
+  function textRow(f) {
+    const id = 'set-' + f.key;
+    const input = U.el('input', { id, type: 'text', class: 'set-select', maxlength: f.maxLength, placeholder: f.def });
+    input.addEventListener('change', () => { input.value = G().set(f.key, input.value); });
+    input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) input.blur(); });
+    ctrls.push({ f, sync: v => { if (document.activeElement !== input) input.value = v; } });
+    return U.el('div', { class: 'set-row set-r-select', 'data-key': f.key },
+      U.el('label', { class: 'set-label', for: id }, f.label), input);
   }
   function toggleRow(f) {
     const inp = U.el('input', { class: 'set-check', type: 'checkbox', id: 'set-' + f.key });
@@ -153,7 +173,7 @@
       for (const f of list) {
         if (f.type === 'button') { (btns = btns || []).push(f); continue; }
         if (btns) { panel.append(buttonsRow(btns)); btns = null; }
-        const row = f.type === 'toggle' ? toggleRow(f) : f.type === 'select' ? selectRow(f) : f.type === 'custom' ? customRow(f)
+        const row = f.type === 'text' ? textRow(f) : f.type === 'toggle' ? toggleRow(f) : f.type === 'select' ? selectRow(f) : f.type === 'custom' ? customRow(f)
           : (f.min != null && f.max != null) ? rangeRow(f) : null;
         if (row) panel.append(row);
       }
@@ -174,6 +194,7 @@
     if (!card) build();
     if (want && tabs.has(want)) setTab(want);
     syncAll();
+    syncCharacterLabels();
     if (!SP.isOpen()) {
       H.modal(card, { name: 'settings',
         onClose: () => { if (asking) asking(); clearInterval(ticker); ticker = 0; },
@@ -187,5 +208,5 @@
   SP.tab = () => tab;
   SP.setTab = (name) => { if (!card) build(); setTab(name); };
   V3.on('game:open', (what) => { if (what === 'settings' && H.mounted) SP.open(); });
-  V3.on('game:settings', () => { if (SP.isOpen()) syncAll(); });
+  V3.on('game:settings', ({key}) => { if (SP.isOpen()) { syncAll(); if (key === 'girlName' || key === 'girlPronoun') syncCharacterLabels(); } });
 })(window.V3);

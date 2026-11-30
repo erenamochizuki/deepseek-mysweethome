@@ -74,7 +74,38 @@ try {
     });
     await until(() => V3.gardenScene.objects().length);
   }
-  await faceWindow(); await clickModel('windowGarden');
+  // 从朝海一侧看剖开的阁楼，再从屋内的花盆镜头检查同一格实际网格。
+  const clickPoint = await page.evaluate(async () => {
+    const {position:[x,y,z]} = V3.shellDecor.gardenSill();
+    V3.R.setView({pos:[x+3,y+4,z+6], target:[x,y+.085,z]});
+    await V3.houseBlocks.live().setFloor('loft');
+    const rect = V3.R.canvas.getBoundingClientRect();
+    return [rect.left + rect.width/2, rect.top + rect.height/2];
+  });
+  async function checkSill() {
+    assert.ok(await page.evaluate(() => {
+      const {cell,position:[x,y,z]} = V3.shellDecor.gardenSill(), house = V3.houseBlocks.live();
+      const ray = new THREE.Raycaster(new THREE.Vector3(x+.3,y+.2,z), new THREE.Vector3(0,-1,0), 0, .21);
+      const mesh = house.cache.get(house.shown)?.g;
+      return house.shown.startsWith('loft|s') && V3.houseBlocks.visibleAt(...cell) &&
+        V3.gardenScene.objects().length === 1 && mesh?.visible && ray.intersectObject(mesh,true).length > 0;
+    }), '南墙剖开时仍画出花盆和实际支撑面');
+  }
+  await checkSill();
+  await page.mouse.click(...clickPoint);
+  async function checkCloseup() {
+    await until(() => {
+      const panel = document.querySelector('[data-subject="windowGarden"].shore-closeup');
+      const pot = V3.gardenScene.objects()[0];
+      if (!panel || !pot) return false;
+      const p = pot.localToWorld(new THREE.Vector3(0,.085,0)).project(V3.R.camera);
+      const r = V3.R.canvas.getBoundingClientRect(), x = r.left + r.width*(1+p.x)/2, y = r.top + r.height*(1-p.y)/2;
+      return V3.R.ctl.dist < 4 && V3.R.camera.position.z < pot.position.z &&
+        document.elementFromPoint(x,y) === V3.R.canvas && V3.cabinTargets.pick({clientX:x,clientY:y})?.obj === pot;
+    });
+  }
+  await checkCloseup();
+  await checkSill();
   await action('plant'); await until(() => V3.game.inventory().garden.pot); await action('water');
   await until(() => V3.game.inventory().garden.pot.watered.length === 1);
   await action('inspect'); await page.waitForSelector('.garden-orbit canvas');
@@ -136,6 +167,7 @@ try {
   await snap('journal'); await page.evaluate(() => V3.collection.close());
   await page.setViewport({width:390,height:844,deviceScaleFactor:1}); await until(() => V3.R.canvas.clientWidth === 390);
   await clickModel('windowGarden'); await page.waitForSelector('[data-garden-action="harvest"]');
+  await checkCloseup();
   const fits = await page.$eval('[data-subject="windowGarden"]', p => {const b=p.getBoundingClientRect();return b.left>=0 && b.right<=innerWidth && b.top>=0 && b.bottom<=innerHeight && p.scrollWidth<=p.clientWidth+2;});
   assert.ok(fits, '手机菜单完整落在画面内'); await snap('mobile-390');
   await action('clear'); await action('cancel'); assert.deepEqual(await page.evaluate(() => V3.game.inventory().garden), stored.garden);

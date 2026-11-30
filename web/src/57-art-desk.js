@@ -146,7 +146,7 @@
       const result=await V3.album.storeDrawing(photo);
       if (!result.ok) throw Error(errorText[result.why] || '相册暂时不可用');
       if(unsaved===drawing)unsaved=null;
-      notify(result.duplicate?'这张画已经在相册里了。':'她把《'+drawing.title+'》放进了相册。');
+      notify(result.duplicate?'这张画已经在相册里了。':V3.characterText('她把《')+drawing.title+'》放进了相册。');
     } catch(error) {notify(error.message+'。这张画留在地垫上，点画角可再存一次。');}
   }
 
@@ -165,10 +165,10 @@
   }
   A.invite = async () => {
     if(unsaved){void saveLocal(unsaved);return;}
-    if(session?.image){notify(session.finished ? '她画好了，还在画垫上欣赏刚画的画。' : '她正在画这张画。');return;}
+    if(session?.image){notify(session.finished ? V3.characterText('她画好了，还在画垫上欣赏刚画的画。') : V3.characterText('她正在画这张画。'));return;}
     if(session && !V3.actor?.cancelBehavior('player'))return;
-    const busy=()=>notify('她现在还走不开，等一会儿再请她来画吧。');
-    if(external){notify(external.manual ? '她正在准备这张画。' : '她现在还走不开。');return;}
+    const busy=()=>notify(V3.characterText('她现在还走不开，等一会儿再请她来画吧。'));
+    if(external){notify(external.manual ? V3.characterText('她正在准备这张画。') : V3.characterText('她现在还走不开。'));return;}
     const generate=window.__cabinBridge?.api?.generateDrawing;
     const room=live, night=V3.cabinNight?.state();
     if(!room || (!(night?.enabled && night.window && night.due) && V3.actor?.behaviorAvailability?.('draw',{interrupt:true})?.available===false)){
@@ -177,7 +177,7 @@
     const job={manual:true};
     external=job;
     try {
-      if(generate) notify('她正在构思这张画。');
+      if(generate) notify(V3.characterText('她正在构思这张画。'));
       const result=generate ? await generate() : null;
       if(result){
         const image=new Image(); image.src=result.image; await image.decode();
@@ -187,7 +187,7 @@
     if(room!==live || external!==job)return;
     const expired=()=>{if(external===job)external=null;busy();};
     if(!requestDrawing(job,expired)) expired();
-    else notify(job.sheet ? '她构思好了，去阁楼画给你看。' : '她会去阁楼给你画一张蜡笔画。');
+    else notify(job.sheet ? V3.characterText('她构思好了，去阁楼画给你看。') : V3.characterText('她会去阁楼给你画一张蜡笔画。'));
   };
   A.drawForAlbum = async ({imageUrl}) => {
     if(!live || external || session || !imageUrl) return false;

@@ -147,7 +147,7 @@
       element('div',{class:'fish-detail-layout'},element('figure',{class:'fish-view'},stage),
         element('div',{class:'fish-detail-info'},badge,element('h2',{id:'fish-detail-name'},entry.name),description,preview,
           element('h3',{},'观察要点'),element('p',{},entry.tip),element('h3',{},'在哪里遇见'),
-          element('p',{},entry.reef?'去远礁点珊瑚旁游动的鱼，等小鲸鱼到岸边一起看清。每五分钟换三种，只能观赏，不能带回鱼缸。':entry.id==='dolphin'?'留意岸边游近的小海豚。圈变金时和它打招呼，目送它离开也会留下观察记录。':'到岸边的白色网圈旁，等网圈变金时抄网。每五分钟换一拨，观察后放归或带回鱼缸都算记录。'))),
+          element('p',{},entry.reef?V3.characterText('去远礁点珊瑚旁游动的鱼，等小鲸鱼到岸边一起看清。每五分钟换三种，只能观赏，不能带回鱼缸。'):entry.id==='dolphin'?'留意岸边游近的小海豚。圈变金时和它打招呼，目送它离开也会留下观察记录。':'到岸边的白色网圈旁，等网圈变金时抄网。每五分钟换一拨，观察后放归或带回鱼缸都算记录。'))),
       element('section',{class:'fish-detail-records'},element('h3',{},'我的观察记录'),element('div',{class:'fish-form-record'},count,options),crowns,lengths,patterns,household),catches);
     body.append(page);
     const modelLabel=()=>entry.name+' · '+(preview?islands[islandStage].name:rules.fishFormName(entry.id,form));
@@ -248,7 +248,7 @@
           button.textContent = (region ? '远礁观赏' : '浅海相遇') + ` · ${members.filter(entry => entry.observed).length}/${members.length}`;
           button.setAttribute('aria-pressed', String(region === far));
         }
-        hint.textContent = !saved ? '可以先翻图鉴，进入可存档的小屋后再开始观察。' : far ? '点击珊瑚边游过的鱼，小鲸鱼会走到岸边。等她认出那尾鱼，剪影才会变成彩图。' : '网圈变金时可以抄鱼；要是小海豚游来了，就和它打个招呼。目送它们离开也会点亮彩图。';
+        hint.textContent = !saved ? '可以先翻图鉴，进入可存档的小屋后再开始观察。' : far ? V3.characterText('点击珊瑚边游过的鱼，小鲸鱼会走到岸边。等她认出那尾鱼，剪影才会变成彩图。') : '网圈变金时可以抄鱼；要是小海豚游来了，就和它打个招呼。目送它们离开也会点亮彩图。';
         crownCount.hidden = !saved;
         crownCount.textContent = '已见大金冠 ' + members.filter(e => e.crowns.includes('big')).length + ' / ' + members.length +
           ' 种　·　小金冠 ' + members.filter(e => e.crowns.includes('small')).length + ' / ' + members.length + ' 种';

@@ -72,12 +72,12 @@
     const s = r.state;
     if (r.kind === 'tv') return s.on ? CHANNELS[s.channel] + (s.channel === 2 && V3.shore ? ' · ' + V3.shore.bulletin() : '') : '电视关着';
     if (r.kind === 'cooker') return (s.phase === 'cooking' ? '正在煮饭 · 还要 ' + Math.ceil(s.remaining) + ' 秒' : s.phase === 'ready' ? '饭煮好了，正在保温' : '待机') + (s.bowl ? ' · 碗里有饭' : ' · 碗是空的')
-      + (mealOf(r) ? (meal.picked ? ' · 小鲸鱼正在吃饭' : ' · 小鲸鱼正去盛饭') : '');
-    if (r.kind === 'rocker') return r.sitting ? '坐着摇一会儿，再点椅子可以起身' : r.walking ? '正在走向摇椅' : '邀请小鲸鱼坐一会儿';
+      + (mealOf(r) ? (meal.picked ? V3.characterText(' · 小鲸鱼正在吃饭') : V3.characterText(' · 小鲸鱼正去盛饭')) : '');
+    if (r.kind === 'rocker') return r.sitting ? '坐着摇一会儿，再点椅子可以起身' : r.walking ? '正在走向摇椅' : V3.characterText('邀请小鲸鱼坐一会儿');
     if (r.kind === 'telescope') {
       const b = V3.actor && V3.actor.behavior, on = gazing(r);
       if (!starry()) return '天亮了 / 天上有云，现在看不到星星';
-      return on ? (b.phase === 'action' ? '小鲸鱼正坐在目镜前看星星' : '小鲸鱼正往望远镜走来') : '夜里星星正亮，叫小鲸鱼一起来看';
+      return on ? (b.phase === 'action' ? V3.characterText('小鲸鱼正坐在目镜前看星星') : V3.characterText('小鲸鱼正往望远镜走来')) : V3.characterText('夜里星星正亮，叫小鲸鱼一起来看');
     }
     const v = HB().switchState(r.key) || {};
     return r.kind === 'door' ? (v.open ? '门开着' : '门关着') : (v.enabled === false ? '灯已关闭' : '灯已打开');
@@ -201,7 +201,7 @@
     const ok = await a.goto(p[0], p[2], p[1], { run: true });   // 你叫她过来坐：跑着来（2026-11-14）
     if (owner !== live || r.ticket !== ticket) return false;
     r.walking = false;
-    if (!ok) { tell('小鲸鱼暂时走不到这把摇椅前。'); drawPanel(true); return false; }
+    if (!ok) { tell(V3.characterText('小鲸鱼暂时走不到这把摇椅前。')); drawPanel(true); return false; }
     const anchor = () => { r.pivot.updateMatrixWorld(true); return { position: r.pivot.localToWorld(new THREE.Vector3(0, -0.28, -0.02)).toArray(), yaw: r.yaw, tilt: -r.pivot.rotation.x }; };   // 她面朝椅子的 −z（朝向差半圈），同一个前后摇在她自己的坐标里是反号
     r.sitting = !!a.sit(Object.assign(anchor(), { seconds: 20, text: '在这里摇一会儿，看看海。', anchor, onEnd: () => { r.sitting = false; r.pivot.rotation.x = 0; drawPanel(true); } }));
     if (!r.sitting) tell('这个角色的骨骼暂时不支持坐姿，可以换回小鲸鱼再试。');
@@ -316,12 +316,12 @@
       if (a.startBehavior('eat', MEAL_OPTS)) { meal = { owner: live, key: r.key, user: true, picked: false }; drawPanel(true); return true; }
       const av = a.behaviorAvailability ? a.behaviorAvailability('eat', MEAL_OPTS) : null;
       why = !av ? '' : av.available ? 'busy' : av.reason || 'busy';
-      if (why === 'busy') { tell(a.behavior && a.behavior.kind === 'eat' ? '小鲸鱼已经在忙这顿饭啦，等她吃完再点。' : '小鲸鱼正忙着，等她停下来再点一次。'); return false; }
+      if (why === 'busy') { tell(a.behavior && a.behavior.kind === 'eat' ? V3.characterText('小鲸鱼已经在忙这顿饭啦，等她吃完再点。') : V3.characterText('小鲸鱼正忙着，等她停下来再点一次。')); return false; }
     }
     // She cannot act it out (no dining seat, no route, a body that cannot sit, no character at all): the instant change, with the reason.
     const step = action === 'eat' && s.bowl ? 'eat' : 'serve';
     if (!cookerSet(r, step)) return false;
-    tell((WHY[why] || '小鲸鱼现在没法自己走过去') + (step === 'serve' ? '，这次先直接盛好。' : '，这次就直接吃完啦。'));
+    tell(V3.characterText(WHY[why] || '小鲸鱼现在没法自己走过去') + (step === 'serve' ? '，这次先直接盛好。' : '，这次就直接吃完啦。'));
     // With the behaviour API a plain bubble: respond() would hold her attention and make the very next press "busy".
     (a && a.startBehavior ? speak : respond)(step === 'serve' ? '盛好了，小心烫！' : '吃饱啦，谢谢你陪我吃饭。');
     drawPanel(true); return true;
@@ -401,7 +401,7 @@
     const b = a.behavior, av = a.behaviorAvailability ? a.behaviorAvailability('stargaze', { interrupt: true, together:true, telescopeKey:r.key, near }) : null;
     const why = av && !av.available ? av.reason : 'busy';
     if (b && b.kind === 'sleep') respond('唔……星星明天再看吧……');   // 睡着了：和别的家具一样被叫醒迷糊地回一句
-    else tell(GAZE_WHY[why] || GAZE_WHY.busy);
+    else tell(V3.characterText(GAZE_WHY[why] || GAZE_WHY.busy));
     drawPanel(true); return false;
   }
   F.action = (key, action) => {
@@ -644,7 +644,7 @@
     if (live) bowlSync(live, 0);
     if (!r || r.kind !== 'cooker') return;
     if (e.phase === 'completed') { if (cookerSet(r, 'eat')) speak(link.user ? '吃饱啦，谢谢你陪我吃饭。' : '吃饱啦。'); }
-    else if (link.user) tell(r.state.bowl ? '这顿饭被打断了，碗里的饭还在，再点「吃饭」就好。' : '小鲸鱼没走到灶台，饭还在锅里，再点一次就好。');
+    else if (link.user) tell(r.state.bowl ? '这顿饭被打断了，碗里的饭还在，再点「吃饭」就好。' : V3.characterText('小鲸鱼没走到灶台，饭还在锅里，再点一次就好。'));
     drawPanel(true);
   });
   // 她自己到了目镜前才邀请。走开、场景重建或玩家加入时收起入口。

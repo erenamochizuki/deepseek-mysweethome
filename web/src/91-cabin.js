@@ -122,7 +122,11 @@
       window.dispatchEvent(new CustomEvent('cabin:open-recipes', { detail: { desk: t.obj } }));
       return true;
     }
-    if (t.what === 'windowGarden' && V3.windowGarden) { V3.windowGarden.open(); return true; }
+    if (t.what === 'windowGarden' && V3.windowGarden) {
+      V3.windowGarden.open();
+      V3.shoreView?.focus('windowGarden', t.obj);
+      return true;
+    }
     if (t.what === 'cabinTrash') { V3.cabinTrash.dispose(); return true; }
     if (t.what === 'snackBasket') { V3.snackBar.toggle(true); return true; }   // 冰箱上的零食篮：打开零食栏
     if (t.what === 'sandTray') { V3.sandTray.open(); return true; }            // 门廊上的沙盘展示盒：打开编辑器
