@@ -20,6 +20,9 @@
   // ---- settings: flat object S, described by SCHEMA (the settings panel is generated from it) ----
   // extra fields: def (default), fmt 'pct' (show value × 100 %), action (button → G.action(key)), confirm (ask first)
   const SCHEMA = [
+    { key: 'crabAppearance', label: '小螃蟹的样子', type: 'select', group: '海边', def: 'classic',
+      options: [['classic', '海边小螃蟹'], ['clawd', 'Clawd 小螃蟹']],
+      hint: '选好立即换装。Clawd 没有嘴巴，只用眼睛做表情：开心的 ^^、挤眼的 ><，还有眨眼、亮晶晶和困倦。' },
     { key: 'washMin', label: '冲上岸间隔·最短', type: 'range', min: 0.5, max: 60, step: 0.5, unit: '分钟', group: '海边', def: 7 },
     { key: 'washMax', label: '冲上岸间隔·最长', type: 'range', min: 0.5, max: 60, step: 0.5, unit: '分钟', group: '海边', def: 8 },
     { key: 'washChance', label: '每次触发真的有东西的概率', type: 'range', min: 0, max: 1, step: 0.05, fmt: 'pct', group: '海边', def: 0.5 },

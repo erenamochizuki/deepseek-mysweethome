@@ -96,7 +96,7 @@
     knows: key => handlers.has(key), labelFor: key => handlers.get(key)?.description,
     actionable: key => !!handlers.get(key)?.enabled(), act: (key, ...args) => { const handler = handlers.get(key); if (!handler?.enabled()) return false; handler.act(...args); return true; },
     get panel() { return panel; },
-    get state() { return scene && { delivery: scene.delivery, slot: scene.slot, trial: trial?.uid, activity: scene.hermit?.activity, den: scene.den, coin: scene.coin }; } };
+    get state() { return scene && { delivery: scene.delivery, release: scene.release, slot: scene.slot, trial: trial?.uid, activity: scene.hermit?.activity, den: scene.den, coin: scene.coin }; } };
   api.register('hermit', '石堆寄居蟹 · 观察 / 试壳', () => { scene?.hermit?.notice(); open('石堆里的邻居', hermitPage); });
   api.register('featuredShell', '今日展品 · 一起看花纹', target => { if (target) exhibit(target.userData.shellDecorSlot, target); });
   api.register('crabCoin', '小螃蟹的礼物 · 拾起一枚贝币', async () => {

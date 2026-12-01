@@ -257,12 +257,13 @@ test('chime (block house, two chimes, one moved): a click rings and swings only 
 // ---------------------------------------------------------------------------------------------------------------
 // Crab
 // ---------------------------------------------------------------------------------------------------------------
-function beach(seedBase = 0) {
+function beach(seedBase = 0, appearance = 'classic') {
   const h = loadV3(['03-vox', '04-atlas', '05-blocks', '40-layout'], { three: 'real', ...SRC });
   const { V3, window } = h, T = window.THREE, parts = new Map();
   V3.scene = { part: (p) => parts.set(p.id, p) };
   window.__V3_SHORE_MODELS = packShore();
-  h.load(['31-shore-models', '52-terrain', '57-fish-passage', '58-inventory-rules', '59-sealife', '69-interaction-hover']);
+  V3.game = { get: key => key === 'crabAppearance' ? appearance : undefined };
+  h.load(['31-clawd-model', '31-shore-models', '32-clawd-motion', '32-clawd-sign', '52-terrain', '57-fish-passage', '58-inventory-rules', '59-sealife', '69-interaction-hover']);
   window.document = fakeDocument(); h.load(['91-cabin']);
   // The kelp needs the block atlas (a canvas): stubbed as in a3-scene-disposal.test.mjs, the crab does not use it.
   V3.blocks.material = () => new T.MeshBasicMaterial();
@@ -277,6 +278,7 @@ function beach(seedBase = 0) {
   };
   w.pose = (t) => { w.t = t; w.crab.pose(t); return w.crab.now(); };
   w.step = (dt) => w.pose(w.t + dt);
+  w.appearance = value => { appearance = value; V3.emit('game:settings', { key: 'crabAppearance', value }); };
   w.verts = () => Float32Array.from(w.mesh.geometry.attributes.position.array);   // local (skinned) vertex positions
   w.terrainMesh = () => parts.get('terrain').build(ctx)[0];
   return w.build();
@@ -355,8 +357,87 @@ function advance(w, dt = DT) {
 const outside = (pl, p) => p.z <= pl.MZ + 0.02;                    // north of the hole mouth = on the open sand
 const isHideSpot = (pl, p) => pl.seg.some((s) => s.k === 'hide' && Math.abs(s.p0[0] - p.x) < 1e-9 && Math.abs(s.p0[1] - p.z) < 1e-9);
 
-test('crab: animated feet and claws clear the rendered burrow on entry, hide, exit and a startled retreat', () => {
-  const scene = beach(2166136261), { crab, mesh } = scene, plan = crab.plan, terrain = scene.terrainMesh();
+test('Clawd sign: faces the camera, pauses its route, ignores repeat pokes and resumes without teleporting', () => {
+  const w = beach(0, 'clawd'), { crab, V3, T, mesh } = w;
+  const before = w.pose(.7), yaw = before.yaw;
+  V3.R = { camera: new T.PerspectiveCamera() };
+  V3.R.camera.position.set(before.x + 2, before.y + 1, before.z - 3);
+  assert.equal(crab.poke({ sign: true }), true);
+  assert.equal(crab.state().phase, 'sign'); assert.equal(crab.state().startled, false);
+  w.step(1);
+  const sign = mesh.getObjectByName('clawd:sign');
+  assert.ok(sign.visible); assert.equal(sign.userData.message, '您的账户已经被封禁');
+  assert.equal(crab.expression, 'wink');
+  assert.equal(crab.now().x, before.x); assert.equal(crab.now().z, before.z);
+  assert.ok(Math.abs(wrap(crab.now().yaw - Math.atan2(2, -3))) < 1e-9);
+  const left = crab.state().left;
+  assert.equal(crab.poke({ sign: true }), false); assert.equal(crab.startle(), false);
+  assert.equal(crab.state().left, left);
+  w.pose(.7 + 5.2);
+  assert.equal(crab.state().phase, 'routine'); assert.equal(sign.visible, false);
+  assert.ok(Math.abs(crab.now().x-before.x)<1e-9 && Math.abs(crab.now().z-before.z)<1e-9);
+  assert.ok(Math.abs(wrap(crab.now().yaw-yaw))<1e-9);
+  assert.equal(crab.state().offset, 5.2);
+  w.step(.1); assert.ok(crab.canStartle());
+  assert.equal(crab.poke({ sign: true }), true); w.step(1);
+  w.appearance('classic'); assert.equal(mesh.getObjectByName('clawd:sign'), undefined);
+  assert.equal(crab.state().phase, 'routine'); assert.equal(crab.appearance, 'classic');
+  assert.equal(crab.poke({ sign: true }), true); assert.equal(crab.state().startled, true);
+});
+
+test('Clawd sign: rare poke branch leaves autonomous delivery and normal fleeing intact', () => {
+  const w = beach(0, 'clawd'), { crab, V3 } = w;
+  let signs = 0, escapes = 0;
+  for (let i=0;i<40;i++) {
+    w.pose(crab.state().offset + crab.plan.T * (i+1) + .7);
+    assert.equal(crab.poke(), true);
+    if (crab.state().phase === 'sign') signs++; else { escapes++; assert.equal(crab.state().startled, true); }
+    w.pose(w.t + crab.state().left + .001);
+  }
+  assert.ok(signs > 0 && signs < escapes, `occasional sign ${signs}, normal flee ${escapes}`);
+  for (const delivery of ['carrying','placing','waiting']) {
+    w.pose(crab.state().offset + crab.plan.T * 50 + .7);
+    V3.shore = { state: { delivery }, giftClock: () => ({ due: true }) };
+    assert.equal(crab.poke({sign:true}), true); assert.equal(crab.state().startled, true);
+    assert.notEqual(crab.state().phase, 'sign');
+    w.pose(w.t + crab.state().left + .001);
+  }
+  V3.shore = null;
+  w.pose(crab.state().offset + crab.plan.T * 60 + .7);
+  assert.ok(crab.startle({hide:1.2})); assert.equal(crab.state().startled, true);
+  assert.deepEqual(w.window.__errors, []);
+});
+
+test('crab: switching appearance preserves the active retreat, target and gift attachment; retires old graphics', () => {
+  const w = beach(), { crab, mesh, V3, T } = w;
+  w.pose(9.7); assert.ok(crab.startle({ hide: 1 })); w.step(.2);
+  const state = crab.state(), position = crab.now(), plan = crab.plan, grip = crab.rightClawGrip;
+  const original = mesh.geometry; let disposed = 0;
+  original.addEventListener('dispose', () => disposed++);
+  w.appearance('clawd');
+  assert.equal(crab.appearance, 'clawd'); assert.equal(crab.expression, 'squeezed');
+  assert.equal(disposed, 1); assert.equal(crab.plan, plan); assert.equal(crab.rightClawGrip, grip);
+  assert.deepEqual(crab.state(), state); assert.deepEqual(crab.now(), position);
+  const face = mesh.children.find(o => o !== mesh.children[0]);
+  assert.ok(face); assert.equal(V3.cabinTargets.find(face).obj, mesh);
+  w.root.updateMatrixWorld(true);
+  const hits = new T.Raycaster(new T.Vector3(position.x,position.y+2,position.z),new T.Vector3(0,-1,0)).intersectObject(mesh,true);
+  assert.ok(hits.length && V3.cabinTargets.find(hits[0].object).obj === mesh);
+  const clawdGeo = mesh.geometry; let retired = 0;
+  clawdGeo.addEventListener('dispose', () => retired++);
+  for (const expression of ['neutral','happy','squeezed','sleepy','sparkle','wink']) {
+    crab.setExpression(expression); w.step(.01); assert.equal(crab.expression, expression);
+  }
+  crab.setExpression(null); w.step(.01); assert.equal(crab.expression, 'squeezed');
+  w.appearance('classic'); assert.equal(retired, 1); assert.equal(face.parent, null);
+  assert.equal(mesh.children.length, 1); assert.equal(crab.appearance, 'classic');
+  w.appearance('clawd'); w.part.dispose(); w.build();
+  assert.equal(w.crab.appearance, 'clawd'); assert.equal(w.crab.state().startled, false);
+  assert.deepEqual(w.window.__errors, []);
+});
+
+for (const appearance of ['classic', 'clawd']) test(`crab ${appearance}: animated feet and claws clear the rendered burrow on entry, hide, exit and a startled retreat`, () => {
+  const scene = beach(2166136261, appearance), { crab, mesh } = scene, plan = crab.plan, terrain = scene.terrainMesh();
   terrain.updateMatrixWorld(true);
   const cell = scene.V3.terrain.CELL, sections = [], mouthY = scene.V3.terrain.seabedY(...plan.M);
   const ray = new scene.T.Raycaster();
