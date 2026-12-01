@@ -1,14 +1,14 @@
 {
-  "version": "v1.5.3",
-  "createdAt": "2026-11-26T14:03:17.859Z",
+  "version": "v1.5.4",
+  "createdAt": "2026-12-01T05:06:04.128Z",
   "defaultModel": "builtin:blue-whale-maid-twin",
   "note": "内置低双马尾和散发两款小鲸鱼；其他 YSM 模型由使用者自行导入",
   "files": [
     {
       "file": "cabin-bridge.js",
       "source": "integration/web/cabin-bridge.js",
-      "bytes": 45536,
-      "sha256": "79d63302c7e21bef55471ec63b93500215ac2ef8ae28fda202faaed8c2751560"
+      "bytes": 49387,
+      "sha256": "0726933bb7012ebf0d98f1587b4b4eb2e526ac7dbd99da5c1b03263869fc7789"
     },
     {
       "file": "cabin-bridge.css",
@@ -19,8 +19,8 @@
     {
       "file": "cabin-gallery.js",
       "source": "integration/web/cabin-gallery.js",
-      "bytes": 22523,
-      "sha256": "e3cc66828d117fc6ceea7a387b0e5d7108d294fae9b762a539e0a035b79e6541"
+      "bytes": 23189,
+      "sha256": "16c84ede23be8d3ca0d99b4a1993a2ef3041df9e5b79b91a71e70831fbe51f6c"
     },
     {
       "file": "cabin-gallery.css",
@@ -61,20 +61,20 @@
     {
       "file": "home.html",
       "source": "web/build.mjs",
-      "bytes": 6876195,
-      "sha256": "6ae0825391cc7bac3b34a355ef9db1b6284424e4c7ea2a4e8561ad1db7d051cc"
+      "bytes": 6886348,
+      "sha256": "b445af6e3fc0c71e5871abc14d61d9e323fa3163d66441e82464b757de60c1a8"
     },
     {
       "file": "cabin.html",
       "source": "web/build.mjs",
-      "bytes": 7051558,
-      "sha256": "06d42508b3531ea77a9215830ae659aec75c60909fc3cdcd3fcc66703242f0cb"
+      "bytes": 7061711,
+      "sha256": "daae413b89ebd1bf0301323cf96d2c6a7f7c41d95477c0f4ecd14f9cc4d3966b"
     },
     {
       "file": "studio.html",
       "source": "web/build.mjs",
-      "bytes": 7057018,
-      "sha256": "42254dd6bdff6eb832ed60bcfdefbf9f5a729aa70b8d7e1595f957d8f3093f26"
+      "bytes": 7067105,
+      "sha256": "ffa24792053083e8679ac82b1f10d6dbffdd944d2439096cc38b4ebb638d3b1b"
     },
     {
       "file": "说明/INVENTORY-V2.md",
@@ -98,19 +98,19 @@
       "file": "服务端/inventory-rules.mjs",
       "source": "web/src/58-inventory-rules.js",
       "bytes": 228402,
-      "sha256": "fecf06283528df0809aa0563dac50d032974b61dea72cf9b22f5f5b669546f0b"
+      "sha256": "df34fe8ab1cbab4da027d24a52f1c88d2c22cae64c955ae50f65af0055e28e7f"
     },
     {
       "file": "使用说明.md",
       "source": "docs/RELEASE-V4.md",
       "bytes": 7918,
-      "sha256": "2fed978a477c8ce0f768cfbb6c2ea6542a7c68be410d23784fca2a447143f31e"
+      "sha256": "e62e2037810af053ecf02dd505dc89a291f458fb67e432a9ee2126d56d0b3c1b"
     },
     {
       "file": "发布说明.md",
       "source": "发布/package.mjs",
-      "bytes": 2098,
-      "sha256": "7b9a66163e22113a00e8924dfeeec841dd410c34175a01bf4446032cf91a375e"
+      "bytes": 1296,
+      "sha256": "23a76b35d9fc60be616ae04cfc8de87ec0177ee738a2bac1c7a3840d47b55bf6"
     },
     {
       "file": "LICENSE.md",

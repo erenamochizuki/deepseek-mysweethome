@@ -9,6 +9,7 @@
  */
 (function () {
   'use strict';
+  function characterText(template) { return window.V3?.characterText?.(template) ?? template; }
 
   var VERSION = '1.1.0';
   if (window.__cabinBridge && window.__cabinBridge.version) return;   // 只初始化一次
@@ -126,12 +127,12 @@
     function post() { return postJson('/chat', { text: String(text || ''), client: 'cabin' }, 65000); }
     return routine ? routine.chat(post) : post();
   }
-  async function shareStarChart(image) {
-    var out = await postJson('/star-chart', { image: image }, 150000);
+  async function shareScenePhoto(image, tank = false) {
+    var out = await postJson(tank ? '/tank-photo' : '/star-chart', { image: image }, 150000);
     var reply = typeof out.data?.reply === 'string' && out.data.reply.trim();
     var delivered = out.ok && out.data?.ok === true && out.data.qqSent === true;
     if (reply) {
-      appendMsg('me', '给小鲸鱼看了一张星图。');
+      appendMsg('me', tank ? characterText('请小鲸鱼看看鱼缸。') : characterText('给小鲸鱼看了一张星图。'));
       appendMsg('her', reply);
       rememberSpoken(reply);
       if (!document.querySelector('.star-view[open]')) sayLine(reply, 'happy');
@@ -320,10 +321,7 @@
   function observeAction(key, action) {
     if (!key || typeof key !== 'string' || !action) return;
     var kind = key.split(':')[0];
-    if (kind === 'rocker' && action === 'sit') {
-      // 摇椅是异步的（先走过去再坐）：过几秒看她的状态，确认真坐上了再上报一次
-      checkRocker(key, 0);
-    } else if (kind === 'door' || kind === 'lamp') {
+    if (kind === 'door' || kind === 'lamp') {
       setTimeout(function () {
         var v = V3(), HB = v && v.houseBlocks;
         if (!HB || typeof HB.switchState !== 'function') return;
@@ -340,20 +338,6 @@
       }, 500);
     }
   }
-  function checkRocker(key, attempt) {
-    setTimeout(function () {
-      var v = V3(), F = v && v.furniturePlay;
-      var sitting = false;
-      try {
-        var st = F && typeof F.state === 'function' ? F.state() : null;
-        var it = st && st.items ? st.items.filter(function (r) { return r.key === key; })[0] : null;
-        sitting = !!(it && it.sitting);
-      } catch (e) {}
-      if (sitting) { report('rocking_sit', { key: key }, '她坐上摇椅摇了一会儿'); return; }
-      if (attempt < 2) checkRocker(key, attempt + 1);   // 约 4s、10s 各看一次
-    }, attempt === 0 ? 4000 : 6000);
-  }
-
   var photoSig = null;
   function onPhotos(state) {
     try {
@@ -431,7 +415,7 @@
   function updateChip(home, degraded) {
     if (!chipText) return;
     if (degraded) {
-      chipText.textContent = '她现在：QQ 助手没开';
+      chipText.textContent = characterText('她现在：QQ 助手没开');
       chip.classList.add('cb-degraded');
       chip.classList.remove('cb-live');
       chip.title = '小屋服务在，但 QQ 助手（桥接）这边没连上' +
@@ -441,7 +425,7 @@
     chip.classList.remove('cb-degraded');
     chip.classList.add('cb-live');
     var status = String((home && home.statusText) || '').trim() || '在家里待着';
-    chipText.textContent = '她现在：' + status + ' · ' + moodTextFor(home);
+    chipText.textContent = characterText('她现在：') + status + ' · ' + moodTextFor(home);
     chip.title = String((home && home.moodText) || '') || chipText.textContent;
     var mood = (home && home.mood) || '';
     chip.setAttribute('data-mood', mood);
@@ -464,7 +448,7 @@
       var ev = list[i] || {};
       var row = el('div', 'cb-ev');
       row.appendChild(el('span', 'cb-ev-t', fmtTime(ev.t)));
-      row.appendChild(el('span', 'cb-ev-x', String(ev.text || ev.type || '')));
+      row.appendChild(el('span', 'cb-ev-x', window.V3?.characterEventText?.(ev) ?? String(ev.text || ev.type || '')));
       panelEvents.appendChild(row);
     }
   }
@@ -516,7 +500,51 @@
       sayLine(text, mood);
     }, wait);
   }
+  let furnitureSignature = null;
+  let sendingFurniture = false;
+  async function reportFurniture() {
+    const v = V3(), hb = v?.houseBlocks, play = v?.furniturePlay?.state();
+    if (document.hidden || sendingFurniture || !hb?.grid || !play?.ready || v.arrange?.on) return;
+    const house = hb.placedLayout().house;
+    const grouped = new Map();
+    const placed = hb.furnInstances();
+    const floorAt = ([x, y, z]) => x < house.x0 || x >= house.x1 || z < house.z0 || z >= house.z1
+      ? '屋外' : y >= house.loftY ? '二楼阁楼' : '一楼';
+    const interactive = new Map(play.items.map(r => [r.cell.join(','), r.kind]));
+    const uses = { rocker: '坐下轻摇、起身', tv: '开关电视、看节目、换台', cooker: '用电饭煲煮饭、盛饭、吃饭',
+      telescope: '晴夜用望远镜观星', lamp: '开灯、关灯', door: '开门、关门' };
+    function add(name, cell, use) {
+      const floor = floorAt(cell), key = JSON.stringify([floor, name, use]);
+      const item = grouped.get(key) || { floor, name, use, count: 0 };
+      item.count++; grouped.set(key, item);
+    }
+    const cells = new Set();
+    for (const { f, cell } of placed) {
+      const pos = cell.join(',');
+      cells.add(pos);
+      const features = [uses[interactive.get(pos)]];
+      if (f.photoSlots?.length) features.push('陈列照片');
+      if (f.id === 'shell_case') features.push('陈列收藏的贝壳');
+      if (f.id === 'kitchen_counter' && v.recipeDesk) features.push('查看食谱');
+      if (f.id === 'mini_fridge' && v.snackBar) features.push('从旁边的零食篮取零食');
+      add(f.label, cell, features.filter(Boolean).join('、'));
+    }
+    for (const r of play.items) {
+      if (!cells.has(r.cell.join(',')) && uses[r.kind])
+        add(({ door: '门', lamp: '灯' })[r.kind] || r.kind, r.cell, uses[r.kind]);
+    }
+    const items = [...grouped.values()];
+    const signature = JSON.stringify(items);
+    if (signature === furnitureSignature) return;
+    sendingFurniture = true;
+    try {
+      const out = await postJson('/event', { type: 'furniture_state', at: Date.now(), detail: { items } });
+      if (out.ok && out.data?.ok) furnitureSignature = signature;
+    } finally { sendingFurniture = false; }
+  }
+
   function pollState() {
+    reportFurniture().catch(e => warnOnce('furniture-state', String(e)));
     if (stateBusy) return;
     stateBusy = true;
     getJson('/state', 8000).then(function (r) {
@@ -651,7 +679,7 @@
     if (!msgList) return;
     msgList.textContent = '';
     if (!history.length) {
-      msgList.appendChild(el('div', 'cb-msg cb-msg-empty', '跟她说句话吧～她在小屋里等你。'));
+      msgList.appendChild(el('div', 'cb-msg cb-msg-empty', characterText('跟她说句话吧～她在小屋里等你。')));
     } else {
       for (var i = 0; i < history.length; i++) {
         var m = history[i];
@@ -670,7 +698,7 @@
     if (on) {
       if (!cur && msgList) {
         var row = el('div', 'cb-msg cb-her cb-typing');
-        row.appendChild(el('span', 'cb-bubble', '她在想…'));
+        row.appendChild(el('span', 'cb-bubble', characterText('她在想…')));
         msgList.appendChild(row);
         try { msgList.scrollTop = msgList.scrollHeight; } catch (e) {}
       }
@@ -700,7 +728,7 @@
         respondLine(reply, mood);
         return;
       }
-      var msg = (data && data.error) || (r && r.status === 503 ? 'QQ 助手没开，她现在听不到小屋这边说话' : (r && r.status === 0 ? '连不上小屋服务' : '她没回上来'));
+      var msg = (data && data.error && characterText(data.error)) || (r && r.status === 503 ? characterText('QQ 助手没开，她现在听不到小屋这边说话') : (r && r.status === 0 ? '连不上小屋服务' : characterText('她没回上来')));
       chatError('⚠ ' + msg);
     }).catch(function (e) {
       setBusy(false);
@@ -719,7 +747,7 @@
     chatOpen = false;
     if (chatPanel) chatPanel.classList.remove('cb-open');
     if (root) root.classList.remove('cb-chat-open');
-    if (chatToggle) chatToggle.textContent = '和她说话';
+    if (chatToggle) chatToggle.textContent = characterText('和她说话');
   }
   function toggleChat() { if (chatOpen) closeChat(); else openChat(); }
   function toast(text) {
@@ -743,7 +771,7 @@
     chip.type = 'button';
     chip.setAttribute('aria-live', 'polite');
     chip.appendChild(el('span', 'cb-dot'));
-    chipText = el('span', 'cb-chip-text', '她现在：正在连小屋…');
+    chipText = el('span', 'cb-chip-text', characterText('她现在：正在连小屋…'));
     chip.appendChild(chipText);
     chip.addEventListener('click', function () {
       var open = panelEvents && panelEvents.hasAttribute('hidden');
@@ -756,13 +784,13 @@
     panelEvents.setAttribute('hidden', '');
     panelEvents.appendChild(el('div', 'cb-ev-head', '最近在家里'));
 
-    chatToggle = el('button', 'cb-chat-toggle', '和她说话');
+    chatToggle = el('button', 'cb-chat-toggle', characterText('和她说话'));
     chatToggle.type = 'button';
     chatToggle.addEventListener('click', toggleChat);
 
     chatPanel = el('aside', 'cb-panel');
     var head = el('div', 'cb-panel-head');
-    head.appendChild(el('strong', 'cb-panel-title', '和小鲸鱼说说话'));
+    head.appendChild(el('strong', 'cb-panel-title', characterText('和小鲸鱼说说话')));
     var closeBtn = el('button', 'cb-panel-close', '×');
     closeBtn.type = 'button';
     closeBtn.title = '收起';
@@ -773,7 +801,7 @@
     chatInput = el('textarea', 'cb-input');
     chatInput.rows = 1;
     chatInput.maxLength = 1200;
-    chatInput.placeholder = '跟她说点什么…（Enter 发送，Shift+Enter 换行）';
+    chatInput.placeholder = characterText('跟她说点什么…（Enter 发送，Shift+Enter 换行）');
     chatSend = el('button', 'cb-send', '发送');
     chatSend.type = 'submit';
     form.appendChild(chatInput);
@@ -796,6 +824,18 @@
     root.appendChild(chatToggle);
     root.appendChild(chatPanel);
     document.body.appendChild(root);
+    function refreshIdentity() {
+      if (!chatOpen) chatToggle.textContent = characterText('和她说话');
+      head.querySelector('.cb-panel-title').textContent = characterText('和小鲸鱼说说话');
+      chatInput.placeholder = characterText('跟她说点什么…（Enter 发送，Shift+Enter 换行）');
+      renderMsgs();
+      if (sending) setBusy(true);
+      if (bridge.lastState || chip.classList.contains('cb-degraded')) updateChip(bridge.lastState?.home, chip.classList.contains('cb-degraded'));
+      else chipText.textContent = characterText('她现在：正在连小屋…');
+      renderEvents(bridge.lastState?.recentEvents);
+    }
+    window.V3?.on('game:start', refreshIdentity);
+    window.V3?.on('character:change', refreshIdentity);
 
     renderMsgs();
 
@@ -829,7 +869,8 @@
     api: {
       state: function () { return getJson('/state', 8000); },
       chat: chatRequest,
-      shareStarChart: shareStarChart,
+      shareStarChart: image => shareScenePhoto(image),
+      shareTankPhoto: image => shareScenePhoto(image, true),
       queueDrawing: queueDrawing,
       generateDrawing: generateDrawing,
       event: function (type, detail, text) { return postJson('/event', { type: type, detail: detail || {}, text: text || '' }, 8000); },
@@ -978,7 +1019,7 @@
     setInterval(uiTick, UI_TICK_MS);
     try { checkWeather(); } catch (e) {}
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden) { try { pollState(); } catch (e) {} }
+      if (!document.hidden) { furnitureSignature = null; try { pollState(); } catch (e) {} }
     });
     bridge.ready = true;
   }
