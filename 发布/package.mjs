@@ -16,7 +16,7 @@ const arg = (name) => { const i = process.argv.indexOf('--' + name); return i > 
 const p2 = (n) => String(n).padStart(2, '0');
 const now = new Date();
 const DATE = arg('date') || `${now.getFullYear()}${p2(now.getMonth() + 1)}${p2(now.getDate())}`;
-const VERSION = arg('version') || 'v1.5.3';
+const VERSION = arg('version') || 'v1.5.4';
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 if (!/^\d{8}$/.test(DATE)) throw new Error('--date 需要八位日期 YYYYMMDD');
@@ -113,11 +113,8 @@ const RELEASE_NOTE = [
   `# 海边小屋 / 小鲸鱼之家 ${VERSION}`, '',
   '网页小屋 + 工作台 + Minecraft 模组。', '',
   '## 这一版新增', '',
-  '- 在设置 → 存档中可以导入以前导出的完整 JSON 备份。确认覆盖后，小屋会恢复房屋、相册、模型、纹理、设置、收藏与食谱。其他打开的小屋页面请重新载入。', '',
-  '- 玩家点击阁楼画垫时，已接入的 AI 助手会选题并用 SVG 作画。助手不可用时，手动邀请会用蜡笔画。小鲸鱼自发的画画消遣只演画画姿势，不生成图片、不保存、不发消息。', '',
-  '- 本机服务统一保存房屋、相册、角色模型、纹理、家具、设置、收藏和食谱。升级后先用原来的浏览器打开一次小屋，待旧进度同步，再换浏览器。设置 → 存档 → 导出存档可下载服务端备份。',
-  '- 鱼类图鉴按鱼种点亮见过的小金和大金。放归后继续计入收集，旧档中的体长纪录可补亮对应标记。',
-  '- 手动邀请或助手送来的画会收入相册。已接入 QQ 助手时，手动画作会私聊给主人并记录会话；自主画画消遣只播放姿势，不生成作品或消息。', '',
+  '- 小屋按实际摆放上报家具、楼层和用途。配套 QQ 助手可查询家具，并收到摇椅动作成功或失败的反馈。', '',
+  '- 修复鱼缸住户列表错位，以及小鲸鱼使用厨房食谱时的互动站位。', '',
   '## 包里有什么', '',
   '- home.html：游玩页（干净的玩法，不带调试工具）',
   '- cabin.html：完整版（布置模式、房屋调试、?fb=1 反馈工具）',
