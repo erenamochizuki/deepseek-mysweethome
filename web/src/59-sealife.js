@@ -617,17 +617,26 @@
   }
   // 每帧摆姿势：按 t 找日程段 → 位置 / 朝向 / 步态距离；CPU 蒙皮：顶点 = R(骨骼) · 静止位置（相对关节） + 关节位置 + 身体起伏
   // 被点了以后（crabStartle）：CS.ov = 另排的一小段「受惊」路线，没走完之前照它摆；走完日程接着走，时间错开 CS.off（日程时间 = t − off）
-  const CS = { mesh: null, R: new Float64Array(9), plan: null, ov: null, off: 0, si: 0, cur: null, now: null, t: 0, gait: 0, env: 0, u: 0, tw: 0, rng: null };
+  const CS = { mesh: null, R: new Float64Array(9), plan: null, ov: null, prank: null, sign: null, off: 0, si: 0, cur: null, now: null, t: 0, gait: 0, env: 0, u: 0, tw: 0, rng: null };
+  const SIGN_DURATION = 5.2;
   const CRAB_FEET = [[0, 0], [0.15, 0], [-0.15, 0], [0, 0.15], [0, -0.15]];
   function crabPose(t) {
     const m = CS.mesh; if (!m) return;
     const pl = CS.plan;
+    if (CS.prank && (t < CS.prank.t0 || t >= CS.prank.t0 + SIGN_DURATION)) {
+      if (t >= CS.prank.t0) CS.off += SIGN_DURATION;
+      CS.prank = null;
+    }
+    const prank = CS.prank, elapsed = prank ? t - prank.t0 : 0;
+    const turnWeight = prank ? U.smooth(0, .45, elapsed) * (1 - U.smooth(4.7, SIGN_DURATION, elapsed)) : 0;
+    const signWeight = prank ? U.smooth(.25, .8, elapsed) * (1 - U.smooth(4.1, 4.65, elapsed)) : 0;
+    const routeTime = prank ? prank.t0 : t;
     let ov = CS.ov;
     if (ov !== null) {
       if (t < ov.t0) { CS.ov = ov = null; CS.off = 0; }                        // 时间倒回去了（截图 / 探针直接指定 t）：受惊那段作废，照原日程
       else if (!(t - ov.t0 < ov.T)) { CS.off = ov.t0 + ov.T - ov.resume; CS.si = ov.rsi; CS.ov = ov = null; }   // 走完：日程从「刚出洞站在洞口」那段的开头接着走
     }
-    const sg = ov !== null ? ov.seg : pl.seg, tm = ov !== null ? t - ov.t0 : (((t - CS.off) % pl.T) + pl.T) % pl.T;
+    const sg = ov !== null ? ov.seg : pl.seg, tm = ov !== null ? t - ov.t0 : (((routeTime - CS.off) % pl.T) + pl.T) % pl.T;
     let i = ov !== null ? ov.si : CS.si;
     if (!(sg[i] && sg[i].t0 <= tm && tm < sg[i].t0 + sg[i].d)) { i = 0; while (i < sg.length - 1 && sg[i].t0 + sg[i].d <= tm) i++; }
     if (ov !== null) ov.si = i; else CS.si = i;
@@ -636,19 +645,30 @@
     const z = s.p0[1] + (s.p1[1] - s.p0[1]) * e;
     const tunnelEnd = s.k === 'walk' && (pl.hideSpots.has(s.p1) ? s.p1 : pl.hideSpots.has(s.p0) ? s.p0 : null);
     const x = tunnelEnd ? pl.HX + (tunnelEnd[0] - pl.HX) * U.smooth(pl.MZ, pl.NZ, z) : s.p0[0] + (s.p1[0] - s.p0[0]) * e;
-    const yaw = s.a0 + (s.a1 - s.a0) * e, gait = s.g0 + s.gd * e, moving = s.k === 'walk' || s.k === 'turn';
+    let yaw = s.a0 + (s.a1 - s.a0) * e;
+    if (prank) {
+      const camera = V3.R?.camera?.position;
+      const facing = camera ? Math.atan2(camera.x - x, camera.z - z) : yaw;
+      yaw += Math.atan2(Math.sin(facing - yaw), Math.cos(facing - yaw)) * turnWeight;
+    }
+    const gait = s.g0 + s.gd * e, moving = s.k === 'walk' || s.k === 'turn';
     let y = 0; for (const [dx, dz] of CRAB_FEET) y += V3.terrain.crabFloorY(x + dx, z + dz); y /= CRAB_FEET.length;
     const ph = gait / 0.07 * TAU;                                              // 每走 7 cm 迈一轮（三脚架步态）
-    const ts = tm - s.t0, env = moving ? Math.min(1, (first ? ov.e0 : 0) + ts / 0.25, (s.d - ts) / 0.25) : 0;   // 起步 / 停下 0.25 s 过渡，姿势不跳
+    const ts = tm - s.t0, env = (moving ? Math.min(1, (first ? ov.e0 : 0) + ts / 0.25, (s.d - ts) / 0.25) : 0) * (1 - turnWeight);   // 起步 / 停下 0.25 s 过渡，姿势不跳
     const hd = s.k === 'hide' ? Math.min(1, ts / 0.4, (s.d - ts) / 0.4) : 0;
-    const bob = env * Math.abs(Math.sin(ph)) * 0.005 + (1 - env) * (1 + Math.sin(t * 2.1)) * 0.0015;
+    let bob = env * Math.abs(Math.sin(ph)) * 0.005 + (1 - env) * (1 + Math.sin(t * 2.1)) * 0.0015;
     m.position.set(x, y, z); m.rotation.set(0, yaw, 0); m.updateMatrix();
     const tw = first ? ts + ov.w0 : ts;                                        // 钳子一张一合的相位（受惊第一段接着原来的）
-    const u = s.k === 'snap' ? Math.min(1, ts / 0.3, (s.d - ts) / 0.3) : first ? Math.max(0, ov.u0 - ts / 0.25) : 0;
+    const u = (s.k === 'snap' ? Math.min(1, ts / 0.3, (s.d - ts) / 0.3) : first ? Math.max(0, ov.u0 - ts / 0.25) : 0) * (1 - turnWeight);
+    const delivery = CS.motion && V3.shore?.state;
+    const carrying = delivery?.delivery === 'carrying' ? 1 : delivery?.delivery === 'placing' ? 1 - U.smooth(0, 1, delivery.release || 0) : 0;
+    const motion = CS.motion?.update({ t, gait, env, u, hd, tw, k: s.k, phase: ov === null ? 'routine' : i < ov.nf - 1 ? 'flee' : i === ov.nf - 1 ? 'hidden' : 'return', carrying, sign: signWeight });
+    if (motion) bob = motion.bob;
     const P = m.geometry.attributes.position, N = m.geometry.attributes.normal, p = P.array, n = N.array, rp = CS.rest, rn = CS.restN, R = CS.R;
     for (const r of CS.ranges) {
       const b = r.bone, pv = CS.piv[b];
-      if (b >= 1 && b <= 6) {                                                  // 腿：抬（绕本地 z，左右反号）+ 前后摆（绕 y）
+      if (motion) R.set(motion.transforms[b].R);
+      else if (b >= 1 && b <= 6) {                                             // 腿：抬（绕本地 z，左右反号）+ 前后摆（绕 y）
         const sx = b <= 3 ? -1 : 1, q = ph + ((b - 1) % 2) * Math.PI;
         const lift = env * Math.max(0, Math.sin(q)) * 0.45 + (1 - env) * Math.pow(Math.max(0, Math.sin(t * 0.7 + b * 1.9)), 24) * 0.25;
         const th = sx * lift, ps = env * Math.cos(q) * 0.12, ct = Math.cos(th), st = Math.sin(th), cp = Math.cos(ps), sp = Math.sin(ps);
@@ -660,21 +680,25 @@
         const ps = sx * be, ca = Math.cos(al), sa = Math.sin(al), cp = Math.cos(ps), sp = Math.sin(ps);
         R[0] = cp; R[1] = -sp * sa; R[2] = sp * ca; R[3] = 0; R[4] = ca; R[5] = sa; R[6] = -sp; R[7] = -cp * sa; R[8] = cp * ca;
       } else { R[0] = R[4] = R[8] = 1; R[1] = R[2] = R[3] = R[5] = R[6] = R[7] = 0; }
-      const ox = pv[0] * S32, oy = pv[1] * S32 + bob, oz = pv[2] * S32;
+      const offset = motion?.transforms[b].offset, normal = motion?.transforms[b].N || R;
+      const ox = pv[0] * S32 + (offset?.[0] || 0), oy = pv[1] * S32 + bob + (offset?.[1] || 0), oz = pv[2] * S32 + (offset?.[2] || 0);
       if (b === 8) {
-        const gripX = (4.2 - pv[0]) * S32, gripY = (5.75 - pv[1]) * S32, gripZ = (8.1 - pv[2]) * S32;
+        const grip = CS.visual.grip || [4.2, 5.75, 8.1];
+        const gripX = (grip[0] - pv[0]) * S32, gripY = (grip[1] - pv[1]) * S32, gripZ = (grip[2] - pv[2]) * S32;
         CS.rightClawGrip.set(ox + R[0] * gripX + R[1] * gripY + R[2] * gripZ,
           oy + R[3] * gripX + R[4] * gripY + R[5] * gripZ, oz + R[6] * gripX + R[7] * gripY + R[8] * gripZ).applyMatrix4(m.matrix);
       }
       for (let v = r.v, ve = r.v + r.nv; v < ve; v++) {
         const k = v * 3, a = rp[k], bb = rp[k + 1], c = rp[k + 2], na = rn[k], nb = rn[k + 1], nc = rn[k + 2];
         p[k] = R[0] * a + R[1] * bb + R[2] * c + ox; p[k + 1] = R[3] * a + R[4] * bb + R[5] * c + oy; p[k + 2] = R[6] * a + R[7] * bb + R[8] * c + oz;
-        n[k] = R[0] * na + R[1] * nb + R[2] * nc; n[k + 1] = R[3] * na + R[4] * nb + R[5] * nc; n[k + 2] = R[6] * na + R[7] * nb + R[8] * nc;
+        n[k] = normal[0] * na + normal[1] * nb + normal[2] * nc; n[k + 1] = normal[3] * na + normal[4] * nb + normal[5] * nc; n[k + 2] = normal[6] * na + normal[7] * nb + normal[8] * nc;
       }
     }
     P.needsUpdate = true; N.needsUpdate = true;
     CS.now = { x, y, z, yaw, k: s.k };
     CS.cur = s; CS.t = t; CS.gait = gait; CS.env = env; CS.u = u; CS.tw = tw;   // 被点时从这里接姿势
+    CS.visual.poseFace?.({ t, bob, moving, startled: ov !== null, phase: crabState().phase, k: s.k });
+    CS.sign?.update({ amount: signWeight, bob, t });
   }
   // ---- 点一下螃蟹（91-cabin 的 'crab'）：吓一跳，跑回洞里躲一会再出来 ----
   // 日程不动。从现在的姿势（位置 / 朝向 / 步态 / 腿抬到哪）另排一小段路线 CS.ov：
@@ -687,6 +711,7 @@
   function crabBusy() {                                                        // 现在点它没用（看不见 / 已经在躲）？
     const pl = CS.plan, s = CS.cur;
     if (!CS.mesh || !pl || !s || !CS.now) return true;
+    if (CS.prank) return true;
     if (CS.ov !== null) return CS.ov.si < CS.ov.nf;
     return s.k === 'hide' || (s.k === 'walk' && pl.hideSpots.has(s.p1));
   }
@@ -745,13 +770,63 @@
       seg.push({ k: c.k, t0: t, d: c.d, p0: c.p0, p1: c.p1, a0: c.a0 + dy, a1: c.a1 + dy, g0: dist, gd: c.gd }); t += c.d; dist += c.gd;
     }
     CS.ov = { seg, T: t, t0: CS.t, si: 0, nf, resume: sg[r].t0, rsi: r, hide: want, e0: CS.env, u0: CS.u, w0: CS.tw };
+    crabPose(CS.t); // Eyes react on the click, including while the render clock is paused.
+    return true;
+  }
+  // Pokes have a separate random stream: autonomous gift delivery still uses startle().
+  function crabPoke(options) {
+    if (crabBusy()) return false;
+    const delivery = V3.shore?.state?.delivery;
+    const giftBusy = delivery === 'carrying' || delivery === 'placing' || (delivery === 'waiting' && V3.shore?.giftClock?.().due);
+    const eligible = CS.appearance === 'clawd' && V3.clawdSign && !CS.ov && !giftBusy && CS.now.z <= CS.plan.MZ + .02;
+    const sign = eligible && (options?.sign === true || (options?.sign !== false && CS.t - CS.lastSign > 12 && CS.pokeRng() < .25));
+    if (!sign) return crabStartle(options);
+    if (!CS.sign) { CS.sign = V3.clawdSign.create(); CS.mesh.add(CS.sign.root); }
+    CS.prank = { t0: CS.t }; CS.lastSign = CS.t;
+    crabPose(CS.t);
     return true;
   }
   const crabState = () => {
     const ov = CS.ov;
-    return { startled: ov !== null, busy: crabBusy(), phase: ov === null ? 'routine' : ov.si < ov.nf - 1 ? 'flee' : ov.si === ov.nf - 1 ? 'hidden' : 'return',
-      left: ov === null ? 0 : ov.t0 + ov.T - CS.t, hide: ov === null ? 0 : ov.hide, offset: CS.off, t: CS.t, k: CS.cur ? CS.cur.k : null };
+    return { startled: ov !== null, busy: crabBusy(), phase: CS.prank ? 'sign' : ov === null ? 'routine' : ov.si < ov.nf - 1 ? 'flee' : ov.si === ov.nf - 1 ? 'hidden' : 'return',
+      left: CS.prank ? CS.prank.t0 + SIGN_DURATION - CS.t : ov === null ? 0 : ov.t0 + ov.T - CS.t, hide: ov === null ? 0 : ov.hide, offset: CS.off, t: CS.t, k: CS.cur ? CS.cur.k : null };
   };
+  function crabVisual(appearance) {
+    const visual = appearance === 'clawd' && V3.clawdModel ? V3.clawdModel.create() : (() => {
+      const { g, bones } = crabModel();
+      return { ...merge([{ g, bones, noise: 0.05, ao: 0.5 }]), bones };
+    })();
+    const geo = visual.geo;
+    geo.attributes.position.setUsage(THREE.DynamicDrawUsage); geo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.15, 0), 0.48);
+    geo.boundingBox = new THREE.Box3(new THREE.Vector3(-0.4, -0.05, -0.4), new THREE.Vector3(0.4, 0.38, 0.4));
+    return visual;
+  }
+  function installCrabVisual(visual, appearance) {
+    const m = CS.mesh, geo = visual.geo;
+    m.geometry = geo;
+    Object.assign(CS, { visual, appearance, ranges: visual.ranges, piv: visual.bones.map(b => b.pivot),
+      motion: appearance === 'clawd' ? V3.clawdMotion?.create(visual.bones) : null,
+      rest: Float32Array.from(geo.attributes.position.array), restN: Float32Array.from(geo.attributes.normal.array) });
+    m.userData.appearance = appearance;
+    if (visual.face) m.add(visual.face);
+    const tris = (geo.index ? geo.index.count : geo.attributes.position.count) / 3;
+    geo.clearGroups(); geo.addGroup(0, tris * 3, 0);
+    m.userData.triTag = new Uint16Array(tris);
+  }
+  function syncCrabAppearance() {
+    const appearance = V3.game?.get('crabAppearance') === 'clawd' ? 'clawd' : 'classic';
+    if (!CS.mesh || appearance === CS.appearance) return;
+    if (CS.prank) { CS.off += CS.t - CS.prank.t0; CS.prank = null; }
+    if (CS.sign) { CS.mesh.remove(CS.sign.root); CS.sign.dispose(); CS.sign = null; }
+    const next = crabVisual(appearance), old = CS.visual;
+    if (old.face) CS.mesh.remove(old.face);
+    installCrabVisual(next, appearance);
+    old.dispose?.(); old.geo.dispose();
+    crabPose(CS.t); // Keep the same target, schedule, gift grip and current animation phase.
+  }
+  V3.on('game:start', syncCrabAppearance);
+  V3.on('game:settings', e => { if (e?.key === 'crabAppearance') syncCrabAppearance(); });
   MODS.push({
     id: 'crab',
     build(ctx, S) {
@@ -759,27 +834,33 @@
       if (!pl) return [];
       if (!pl.ok(pl.HX, pl.MZ)) console.warn('[sealife] 螃蟹洞口外不是湿沙: ' + pl.HX + ', ' + pl.MZ);
       if (!pl.walked) console.warn('[sealife] 螃蟹没找到能走的湿沙');
-      const { g, bones } = crabModel(), mg = merge([{ g, bones, noise: 0.05, ao: 0.5 }]), geo = mg.geo;
-      geo.attributes.position.setUsage(THREE.DynamicDrawUsage); geo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
-      geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.12, 0), 0.45);              // 顶点每帧在动：包围体固定写大一点（点选 / 视锥）
-      geo.boundingBox = new THREE.Box3(new THREE.Vector3(-0.4, -0.05, -0.4), new THREE.Vector3(0.4, 0.35, 0.4));
-      const m = new THREE.Mesh(geo, vmat());
+      const appearance = V3.game?.get('crabAppearance') === 'clawd' ? 'clawd' : 'classic';
+      const visual = crabVisual(appearance), m = new THREE.Mesh(visual.geo, vmat());
       m.matrixAutoUpdate = false;
       // 点选：腿细、每帧在动，直接点网格容易点到腿缝里 → 加一块看不见的盒子罩住身子、腿和钳子（是网格的子物体，跟着走；描边只描螃蟹本身）
       const pick = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.26, 0.46), new THREE.MeshBasicMaterial({ visible: false }));
       pick.name = 'sealife:crab:pick'; pick.position.set(0, 0.13, 0.095);
       Object.assign(pick.userData, { noShadow: true, noReceive: true, layer: 'site', fbOverlay: true });   // fbOverlay：反馈工具不把这块看不见的盒子当成螃蟹的面
       m.add(pick);
-      Object.assign(CS, { mesh: m, plan: pl, ranges: mg.ranges, piv: bones.map(b => b.pivot), rightClawGrip: new THREE.Vector3(), si: 0,
-        ov: null, off: 0, cur: null, now: null, t: 0, gait: 0, env: 0, u: 0, tw: 0, rng: ctx.rng('sealife:crab:startle'),   // 新场景 = 新日程：上一个场景的受惊状态不带过来
-        rest: Float32Array.from(geo.attributes.position.array), restN: Float32Array.from(geo.attributes.normal.array) });
+      Object.assign(CS, { mesh: m, plan: pl, rightClawGrip: new THREE.Vector3(), si: 0,
+        ov: null, prank: null, sign: null, lastSign: -Infinity, pokeRng: ctx.rng('sealife:crab:poke'), off: 0, cur: null, now: null, t: 0, gait: 0, env: 0, u: 0, tw: 0, rng: ctx.rng('sealife:crab:startle'),   // 新场景 = 新日程：上一个场景的受惊状态不带过来
+      });
+      installCrabVisual(visual, appearance);
       crabPose(0);
       S.crab = { hole: [pl.HX, pl.NZ], mouth: [pl.HX, +pl.MZ.toFixed(2)], hide: [pl.HX, +pl.HZ.toFixed(2)], T: +pl.T.toFixed(1), segs: pl.seg.length, walked: pl.walked, plan: pl, pose: crabPose, now: () => CS.now,
-        rightClawGrip: CS.rightClawGrip, startle: crabStartle, canStartle: () => !crabBusy(), state: crabState, RUN: CRAB_RUN, DIVE: CRAB_DIVE };
+        rightClawGrip: CS.rightClawGrip, startle: crabStartle, poke: crabPoke, canStartle: () => !crabBusy(), state: crabState, RUN: CRAB_RUN, DIVE: CRAB_DIVE,
+        get appearance() { return CS.appearance; }, get expression() { return CS.visual?.expression || null; },
+        setExpression: name => CS.visual?.setExpression?.(name) };
       return [tagMesh(m, '场地/螃蟹', 'sealife:crab', { kind: 'crab', clickable: 'crab', clickAlways: true })];
     },
     update(dt, t) { crabPose(t); },
-    dispose() { CS.mesh = null; CS.ov = null; CS.off = 0; CS.cur = null; },
+    dispose() {
+      if (CS.sign) { CS.mesh?.remove(CS.sign.root); CS.sign.dispose(); CS.sign = null; }
+      CS.prank = null;
+      if (CS.visual?.face) CS.mesh?.remove(CS.visual.face);
+      CS.visual?.dispose?.(); CS.visual = null;
+      CS.mesh = null; CS.ov = null; CS.off = 0; CS.cur = null;
+    },
   });
   // @@NEXT@@
 

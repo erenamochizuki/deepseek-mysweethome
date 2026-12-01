@@ -1,0 +1,48 @@
+{
+  "errors": [],
+  "expressions": {
+    "ids": [
+      "neutral",
+      "happy",
+      "squeezed",
+      "sleepy",
+      "sparkle",
+      "wink"
+    ],
+    "labels": [
+      "发呆",
+      "开心",
+      "吓一跳",
+      "困困",
+      "亮晶晶",
+      "眨一下"
+    ]
+  },
+  "poses": {
+    "idle": {
+      "finite": true,
+      "minimumY": 0.0003125026705674827
+    },
+    "walk": {
+      "finite": true,
+      "minimumY": 0.0003125026123598218
+    },
+    "wave": {
+      "finite": true,
+      "minimumY": 0.0003125026705674827
+    },
+    "gift": {
+      "finite": true,
+      "minimumY": 0.0003125026705674827
+    },
+    "sign": {
+      "finite": true,
+      "minimumY": 0.0003125026705674827
+    }
+  },
+  "sign": {
+    "message": "您的账户已经被封禁",
+    "visible": true,
+    "text": "您的账户已经被封禁"
+  }
+}

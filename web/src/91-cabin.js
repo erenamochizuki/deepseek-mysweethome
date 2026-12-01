@@ -150,7 +150,8 @@
     }
     if (t.what === 'crab') {
       const focused = V3.shoreView?.focus(t.what, t.obj);
-      return !!(V3.sealife?.crab?.startle?.() || focused);
+      const crab = V3.sealife?.crab;
+      return !!((crab?.poke ? crab.poke() : crab?.startle?.()) || focused);
     }
     return false;
   };
