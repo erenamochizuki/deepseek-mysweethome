@@ -186,7 +186,15 @@
       if (mode === 'background') timer = setInterval(background, 250);
     }
     document.addEventListener('visibilitychange', schedule);
-    window.addEventListener('pagehide', () => { pageHidden = true; schedule(); });
+    window.addEventListener('pagehide', (event) => {
+      pageHidden = true;
+      schedule();
+      if (event.persisted) return; // The back/forward cache resumes this same scene.
+      catchup.port1.close();
+      catchup.port2.close();
+      renderer.forceContextLoss();
+      renderer.dispose();
+    });
     window.addEventListener('pageshow', () => { pageHidden = false; schedule(); });
     V3.on('game:start', schedule);
     V3.on('game:settings', ({key}) => { if (key === 'powerSaving') schedule(); });

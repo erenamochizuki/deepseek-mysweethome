@@ -84,43 +84,78 @@
     if (!result.ok || !result.data?.ok || !result.data.image?.startsWith('data:image/png;base64,')) return null;
     return { title: result.data.title || '阁楼小画', image: result.data.image };
   }
-  const drawingPrefix = 'v3.cabinDrawing:';
-  const pendingDrawings = new Map();
-  let sendingDrawings = false;
-  function queueDrawing(title, image) {
-    const id = crypto.randomUUID();
-    const body = { title, image };
-    pendingDrawings.set(id, body);
-    try { localStorage.setItem(drawingPrefix + id, JSON.stringify(body)); }
-    catch { V3()?.hud?.toast('浏览器空间不足，QQ 待发的画暂存在本页。'); }
-    void flushDrawings();
-  }
-  async function flushDrawings() {
-    if (sendingDrawings || !pendingDrawings.size) return;
-    sendingDrawings = true;
-    try {
-      for (const [id, body] of pendingDrawings) {
-        const result = await postJson('/drawing', body, 30000);
-        if (result.data?.ok && result.data.qqSent) {
-          V3()?.hud?.toast('《' + body.title + '》已经发到主人 QQ 私聊了。');
-        } else if (result.data?.uncertain || result.status === 400 || result.status === 413) {
-          V3()?.hud?.toast(result.data?.error || '这张画暂时无法通过 QQ 发送。');
-        } else {
-          warnOnce('drawing-pending', '画作仍在等 QQ 助手，稍后会再试。');
-          break;
+  // Persist the payload once. Only keys, sizes and timestamps stay in memory unless storage is full.
+  function pendingQueue(prefix, maxItems, maxChars, deliver, valid, onStorageFull) {
+    const entries = new Map();
+    let chars = 0, sending = false;
+    function restore() {
+      try {
+        for (const key of Object.keys(localStorage)) {
+          if (!key.startsWith(prefix)) continue;
+          const id = key.slice(prefix.length);
+          if (entries.has(id)) continue;
+          try {
+            const raw = localStorage.getItem(key), body = JSON.parse(raw);
+            if (!valid(body, id)) continue;
+            entries.set(id, { length: raw.length, at: body.at || 0 });
+            chars += raw.length;
+          } catch { warnOnce(prefix + 'read', '有一条待发记录无法读取。'); }
         }
-        pendingDrawings.delete(id);
-        try { localStorage.removeItem(drawingPrefix + id); } catch {}
+      } catch { warnOnce(prefix + 'storage', '无法读取浏览器中的待发记录。'); }
+    }
+    function add(id, body) {
+      if (entries.has(id)) return true;
+      const raw = JSON.stringify(body);
+      if (entries.size >= maxItems || chars + raw.length > maxChars) return false;
+      const entry = { length: raw.length, at: body.at || 0 };
+      try { localStorage.setItem(prefix + id, raw); }
+      catch {
+        entry.raw = raw; // Bounded fallback, included in the same budget.
+        onStorageFull?.();
       }
-    } finally { sendingDrawings = false; }
+      entries.set(id, entry);
+      chars += raw.length;
+      void flush();
+      return true;
+    }
+    async function drain() {
+      for (const [id, entry] of [...entries].sort((a, b) => a[1].at - b[1].at)) {
+        const key = prefix + id, raw = entry.raw ?? localStorage.getItem(key);
+        if (raw !== null && !(await deliver(JSON.parse(raw)))) break;
+        if (entry.raw === undefined && raw !== null) localStorage.removeItem(key);
+        entries.delete(id);
+        chars -= entry.length;
+      }
+    }
+    async function flush() {
+      if (sending || !entries.size) return;
+      sending = true;
+      try {
+        // Restored queues can be visible in two cabin tabs. Re-read each payload under the lock.
+        if (navigator.locks) await navigator.locks.request(prefix, { ifAvailable: true }, lock => lock && drain());
+        else await drain();
+      } catch { warnOnce(prefix + 'retry', '待发记录暂时无法处理，稍后再试。'); }
+      finally { sending = false; }
+    }
+    return { add, restore, flush };
   }
-  function restoreDrawings() {
-    try {
-      for (const key of Object.keys(localStorage)) {
-        if (key.startsWith(drawingPrefix)) pendingDrawings.set(key.slice(drawingPrefix.length), JSON.parse(localStorage.getItem(key)));
-      }
-    } catch { warnOnce('drawing-queue', '有一张待发画作没能读出来。'); }
-    void flushDrawings();
+  const drawings = pendingQueue('v3.cabinDrawing:', 32, 4 * 1024 * 1024, async body => {
+    const result = await postJson('/drawing', body, 30000);
+    if (result.data?.ok && result.data.qqSent) {
+      V3()?.hud?.toast('《' + body.title + '》已经发到主人 QQ 私聊了。');
+    } else if (result.data?.uncertain || result.status === 400 || result.status === 413) {
+      V3()?.hud?.toast(result.data?.error || '这张画暂时无法通过 QQ 发送。');
+    } else {
+      warnOnce('drawing-pending', '画作仍在等 QQ 助手，稍后会再试。');
+      return false;
+    }
+    return true;
+  }, body => typeof body?.image === 'string',
+  () => V3()?.hud?.toast('浏览器空间不足，QQ 待发的画暂存在本页。'));
+  function queueDrawing(title, image) {
+    if (drawings.add(crypto.randomUUID(), { title, image })) return true;
+    V3()?.hud?.toast('QQ 待发画作已满，这张画未加入发送队列。');
+    return false;
   }
   function chatRequest(text) {
     var v = V3(), routine = v && v.cabinRoutine;
@@ -211,48 +246,25 @@
   // ---------------- 事件上报（debounce 300ms，失败静默重试 1 次） ----------------
   var pendingReport = Object.create(null);
   var reportStats = { sent: 0, failed: 0 };
-  var eventPrefix = 'v3.cabinEvent:';
-  var eventQueue = Object.create(null);
-  var eventInFlight = false;
+  const events = pendingQueue('v3.cabinEvent:', 1024, 512 * 1024, async body => {
+    const r = await postJson('/event', body, 8000);
+    if (r.ok && r.data?.ok) {
+      reportStats.sent++;
+      V3()?.emit?.('cabin:recorded', body.type);
+      return true;
+    }
+    reportStats.failed++;
+    return [400, 413, 415, 422].includes(r.status);
+  }, (body, id) => body?.id === id);
   function durableEvent(input) {
     var v = V3(), i = v && v.cabinInventory;
     var id = input.id || (i && i.id ? i.id('event') : 'event-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2));
     id = id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
     var body = { id: id, eventId: id, at: input.at || Date.now(), type: input.type, detail: input.detail || {}, text: String(input.text || '') };
-    eventQueue[id] = body;
-    try { localStorage.setItem(eventPrefix + id, JSON.stringify(body)); } catch (e) {}
-    flushEvents();
-  }
-  function restoreEventQueue() {
-    try {
-      for (var n = 0; n < localStorage.length; n++) {
-        var key = localStorage.key(n);
-        if (!key || key.indexOf(eventPrefix) !== 0) continue;
-        var body = JSON.parse(localStorage.getItem(key));
-        if (body && body.id === key.slice(eventPrefix.length)) eventQueue[body.id] = body;
-      }
-    } catch (e) { warnOnce('event-queue', '有小屋活动记录没能读出来'); }
-  }
-  async function flushEvents() {
-    if (eventInFlight) return;
-    eventInFlight = true;
-    try {
-      var entries = Object.values(eventQueue).sort(function (a, b) { return a.at - b.at; });
-      for (var i = 0; i < entries.length; i++) {
-        var body = entries[i];
-        var r = await postJson('/event', body, 8000);
-        if (r && r.ok && r.data && r.data.ok) {
-          reportStats.sent++;
-          var v = V3(); if (v && typeof v.emit === 'function') v.emit('cabin:recorded', body.type);
-        } else {
-          reportStats.failed++;
-          // Network/bridge failure: leave the same ID queued. A rejected body should not block newer events.
-          if (!r || ![400, 413, 415, 422].includes(r.status)) return;
-        }
-        delete eventQueue[body.id];
-        try { localStorage.removeItem(eventPrefix + body.id); } catch (e) {}
-      }
-    } finally { eventInFlight = false; }
+    if (!events.add(id, body)) {
+      reportStats.failed++;
+      warnOnce('event-queue-full', 'QQ 待发活动记录已满，新增记录暂时无法排队。');
+    }
   }
   function report(type, detail, text) {
     if (!type) return;
@@ -1001,11 +1013,12 @@
     bridge.api.mounted = !!root;
     var v = V3();
     if (v && v.cabinRoutine) v.cabinRoutine.setUploader(function (events) { return postJson('/behavior', { events: events }, 5000); });
-    restoreEventQueue();
-    restoreDrawings();
-    setInterval(function () { if (running()) void flushDrawings(); }, 60000);
-    flushEvents();
-    setInterval(function () { if (running()) flushEvents(); }, 7000);
+    events.restore();
+    drawings.restore();
+    void drawings.flush();
+    setInterval(function () { if (running()) void drawings.flush(); }, 60000);
+    void events.flush();
+    setInterval(function () { if (running()) void events.flush(); }, 7000);
     try { bindEvents(); } catch (e) { warnOnce('bind', '事件接入失败：' + (e && (e.message || e))); }
     try { bindCabinTools(); } catch (e) { warnOnce('bind:tools', '沙盘工具接入失败：' + (e && (e.message || e))); }
     try { waitActor(); } catch (e) { warnOnce('waitActor', '等待角色失败：' + (e && (e.message || e))); }

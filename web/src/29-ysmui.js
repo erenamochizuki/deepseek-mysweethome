@@ -202,16 +202,21 @@
   };
 
   // ---- 对话框（两个页面通用）----
-  let dlg = null;
+  let closeDialog = null;
   UI.dialog = (title, body) => {
-    if (dlg) dlg.remove();
-    const close = () => { if (dlg) { dlg.remove(); dlg = null; } removeEventListener('keydown', esc, true); };
+    closeDialog?.();
+    const close = () => {
+      dlg.remove();
+      removeEventListener('keydown', esc, true);
+      if (closeDialog === close) closeDialog = null;
+    };
     const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
     addEventListener('keydown', esc, true);
-    dlg = U.el('div', { class: 'ysm-dlg', onclick: (e) => { if (e.target === dlg) close(); } },
+    const dlg = U.el('div', { class: 'ysm-dlg', onclick: (e) => { if (e.target === dlg) close(); } },
       U.el('div', { class: 'ysm-dlg-card' }, U.el('div', { class: 'ysm-dlg-title' }, title), body,
         U.el('div', { class: 'ysm-dlg-btns' }, U.el('button', { class: 'ysm-btn pri', type: 'button', onclick: close }, '知道了'))));
     document.body.append(dlg);
+    closeDialog = close;
     return close;
   };
   UI.showEncrypted = (h, fileName) => {
