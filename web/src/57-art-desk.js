@@ -130,8 +130,7 @@
     const share = window.__cabinBridge?.api?.queueDrawing;
     if (share && !drawing.queuedForQQ) {
       try {
-        share(drawing.title, drawing.original || drawing.image.toDataURL('image/png'));
-        drawing.queuedForQQ = true;
+        drawing.queuedForQQ = share(drawing.title, drawing.original || drawing.image.toDataURL('image/png')) !== false;
       } catch { notify('画已完成，暂时无法把原图加入 QQ 发送队列。'); }
     }
     if (drawing.saving) return drawing.saving;
