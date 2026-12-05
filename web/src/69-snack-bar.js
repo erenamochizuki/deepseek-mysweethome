@@ -126,12 +126,15 @@
       S.spot = spot;
       S.root.position.set(spot.position[0], spot.position[1], spot.position[2]); S.root.rotation.y = spot.yaw; S.root.updateMatrixWorld(true);
     }
-    const list = snacks(), sig = list.slice(0, 4).map(item=>item.sku+':'+item.left).join(',');
+    const inventory = inv();
+    if (S.inventory === inventory) return;
+    S.inventory = inventory;
+    const list = (inventory?.snacks || []).slice(0, 4), sig = list.map(item=>item.sku+':'+item.left).join(',');
     if (sig === S.sig) return;
     S.sig = sig;
     for (const o of S.items) o.removeFromParent();
     S.items = [];
-    list.slice(0, 4).forEach((s, i) => {
+    list.forEach((s, i) => {
       const o = M().pack(s.sku, s.left); if (!o) return;
       const [x, z, ry] = SLOTS[i];
       // Short trays and tins sit on the basket liner: their tops, like the taller bags, clear the woven rim.

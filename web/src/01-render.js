@@ -144,12 +144,17 @@
     }
 
     let mode, frame, timer, pageHidden = false, pendingSeconds = 0;
-    function foreground() {
+    const drawDue = U.framePacer();
+    let renderSeconds = 0;
+    function foreground(now) {
       frame = requestAnimationFrame(foreground);
       const real = Math.min(clock.getDelta(), 0.1);
-      if (real > 0) R.fps += (1 / real - R.fps) * 0.05;
       advance(real);
-      R.render(real);
+      renderSeconds += real;
+      if (!drawDue(now)) return;
+      if (renderSeconds > 0) R.fps = 1 / U.lerp(1 / R.fps, renderSeconds, 0.05);
+      R.render(renderSeconds);
+      renderSeconds = 0;
     }
 
     // Hidden tabs receive timers in batches. Advance the same simulation in small
@@ -180,6 +185,7 @@
       cancelAnimationFrame(frame);
       clearInterval(timer);
       pendingSeconds = 0;
+      renderSeconds = 0;
       clock.getDelta();
       mode = next;
       if (mode === 'foreground') frame = requestAnimationFrame(foreground);

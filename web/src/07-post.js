@@ -164,7 +164,7 @@ void main() {
     const v = renderer.getDrawingBufferSize(S.v2 || (S.v2 = new THREE.Vector2()));
     const w = Math.max(1, v.x | 0), h = Math.max(1, v.y | 0);
     const gl2 = !!(renderer.capabilities && renderer.capabilities.isWebGL2);
-    const smp = gl2 ? Math.max(0, Math.min(w * h > 3.7e6 ? 2 : 8, P.msaa | 0)) : 0;
+    const smp = gl2 ? Math.max(0, Math.min(renderer.capabilities.maxSamples, w * h > 3.7e6 ? 2 : 8, P.msaa | 0)) : 0;
     if (S.rt && S.rt.w === w && S.rt.h === h && S.rt.samples === smp) return S.rt;
     freeTargets();
     const o = TOPT(); o.depthBuffer = true; o.samples = smp;
@@ -277,5 +277,13 @@ void main() {
     ' hue ' + (+stats.hue || 0).toFixed(2) + ' night ' + (+stats.night || 0).toFixed(2) + ' golden ' + (+stats.golden || 0).toFixed(2) +
     ' draws ' + stats.draws + '+' + (stats.passes || 0) + ' ' + (+stats.ms || 0).toFixed(1) + 'ms' + (stats.fallback ? ' (' + stats.fallback + ')' : '');
   V3.post = post;
+  function applySceneMsaa() {
+    const choice = V3.game.S.sceneMsaa;
+    P.msaa = choice === '0' ? 0 : choice === '2' ? 2 : 4;
+  }
+  if (V3.on) {
+    V3.on('game:start', applySceneMsaa);
+    V3.on('game:settings', ({key}) => { if (key === 'sceneMsaa') applySceneMsaa(); });
+  }
   if (typeof V3.on === 'function') V3.on('model', () => { if (!(V3.R && V3.R.post)) post.dispose(); });   // 换到不用后期的模型：释放显存
 })(window.V3);

@@ -16,7 +16,7 @@ const arg = (name) => { const i = process.argv.indexOf('--' + name); return i > 
 const p2 = (n) => String(n).padStart(2, '0');
 const now = new Date();
 const DATE = arg('date') || `${now.getFullYear()}${p2(now.getMonth() + 1)}${p2(now.getDate())}`;
-const VERSION = arg('version') || 'v1.5.4';
+const VERSION = arg('version') || 'v1.5.5';
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 if (!/^\d{8}$/.test(DATE)) throw new Error('--date 需要八位日期 YYYYMMDD');
@@ -113,8 +113,9 @@ const RELEASE_NOTE = [
   `# 海边小屋 / 小鲸鱼之家 ${VERSION}`, '',
   '网页小屋 + 工作台 + Minecraft 模组。', '',
   '## 这一版新增', '',
-  '- 小屋按实际摆放上报家具、楼层和用途。配套 QQ 助手可查询家具，并收到摇椅动作成功或失败的反馈。', '',
-  '- 修复鱼缸住户列表错位，以及小鲸鱼使用厨房食谱时的互动站位。', '',
+  '- 在「设置 → 运行」中可将前台帧率上限设为 12～60 帧/秒，默认 60。调低帧率时，小屋按原来的速度推进角色动作和游戏时间。', '',
+  '- 场景抗锯齿可选自动（最高 4×）、2× 或关闭，调整后立即生效并保存。门廊沙盘和零食篮会在库存变化时更新物品。', '',
+  '- 新增可选的 Clawd 螃蟹外观与戳击互动。退出小屋时会释放图形资源，并清理弹窗监听器。', '',
   '## 包里有什么', '',
   '- home.html：游玩页（干净的玩法，不带调试工具）',
   '- cabin.html：完整版（布置模式、房屋调试、?fb=1 反馈工具）',

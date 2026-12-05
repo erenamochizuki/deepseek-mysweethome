@@ -336,10 +336,12 @@
     const up = () => { drag = null; };
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
     const draw = () => { spin.rotation.y = ang; r.render(scene, cam); };
+    const drawDue = U.framePacer();
     const tick = (now) => {
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
       if (!drag) { vel *= 0.94; ang += vel + dt * 0.7; }
-      draw(); raf = requestAnimationFrame(tick);
+      if (drawDue(now)) draw();
+      raf = requestAnimationFrame(tick);
     };
     draw(); raf = requestAnimationFrame(tick);
     return {
