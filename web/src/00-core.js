@@ -32,6 +32,19 @@
 
   // ---- utils ----
   const U = V3.util = {};
+  // Keep the deadline on the target cadence even when display refresh is not a multiple of it.
+  U.framePacer = () => {
+    let next = -Infinity, previousLimit;
+    return now => {
+      const limit = V3.game?.S?.foregroundFps ?? 60;
+      const interval = 1000 / limit;
+      if (limit !== previousLimit || now >= next + interval) next = now;
+      previousLimit = limit;
+      if (now + 0.25 < next) return false; // rAF timestamps are rounded by the browser.
+      next += interval;
+      return true;
+    };
+  };
   U.clamp = (v, a, b) => v < a ? a : v > b ? b : v;
   U.lerp = (a, b, t) => a + (b - a) * t;
   U.smooth = (a, b, x) => { const t = U.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };

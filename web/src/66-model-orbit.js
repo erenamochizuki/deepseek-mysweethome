@@ -3,6 +3,7 @@
   const clamp = V3.util.clamp;
   function mount(host, options) {
     const initial = options.view || {az:.38, el:.48};
+    const drawDue = V3.util.framePacer();
     let yaw = initial.az, elevation = initial.el, zoom = 1, radius = 1;
     const pointers = new Map(), spinning = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let renderer, observer, frame = 0, previous = 0, closed = false;
@@ -17,7 +18,8 @@
     function draw(now) {
       frame = 0;
       if (!renderer || closed || document.hidden) return;
-      if (spinning && !pointers.size && previous) yaw += Math.min(.08,(now-previous)/1000)*.23;
+      if (!drawDue(now)) { schedule(); return; }
+      if (spinning && !pointers.size && previous) yaw += Math.min(.1,(now-previous)/1000)*.23;
       previous = now;
       const aspect = Math.max(1,host.clientWidth)/Math.max(1,host.clientHeight), extent = radius*1.04/zoom;
       camera.left = -extent*Math.max(1,aspect); camera.right = -camera.left;

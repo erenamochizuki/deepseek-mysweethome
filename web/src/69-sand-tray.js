@@ -116,11 +116,7 @@
   // ---- 场景部件 ----
   let live = null;
   const sig = (items) => items.map((t) => t.uid + ':' + t.x + ':' + t.z + ':' + t.ry + ':' + (t.flip ? 1 : 0)).join('|');
-  function syncScene(S, dt) {
-    const sp = spot();
-    S.root.visible = !!sp;
-    if (!sp) return;
-    if (S.sp !== sp) { S.sp = sp; S.root.position.set(...sp.position); S.root.rotation.y = sp.yaw; S.root.updateMatrixWorld(true); }
+  function syncContents(S) {
     const items = trayItems(), k = sig(items);
     if (k !== S.sig) {
       const before = new Set(S.shells ? S.shells.children.map((c) => c.userData.uid) : []), first = S.sig == null;
@@ -128,19 +124,31 @@
       if (S.shells) S.shells.removeFromParent();
       S.shells = contents(items); S.tray.add(S.shells);
       // 新摆上去的：从上面一枚接一枚落下来（读档时那一批不演）
-      let n = 0;
+      S.falling = [];
       // 按真实时间算（截图时场景时间可能是冻住的）
       const now = performance.now();
-      if (!first) for (const c of S.shells.children) if (!before.has(c.userData.uid)) { c.userData.fall = { at: now + DROP * 1000 * n++, y: c.position.y }; c.visible = false; }
+      if (!first) for (const c of S.shells.children) if (!before.has(c.userData.uid)) {
+        c.userData.fall = { at: now + DROP * 1000 * S.falling.length, y: c.position.y };
+        c.visible = false; S.falling.push(c);
+      }
     }
+  }
+  function syncScene(S) {
+    const sp = spot();
+    S.root.visible = !!sp;
+    if (!sp) return;
+    if (S.sp !== sp) { S.sp = sp; S.root.position.set(...sp.position); S.root.rotation.y = sp.yaw; S.root.updateMatrixWorld(true); }
+    const inventory = inv();
+    if (S.inventory !== inventory) { syncContents(S); S.inventory = inventory; }
+    if (!S.falling.length) return;
     const now = performance.now();
-    for (const c of S.shells.children) {
-      const f = c.userData.fall; if (!f) continue;
+    for (let i = S.falling.length - 1; i >= 0; i--) {
+      const c = S.falling[i], f = c.userData.fall;
       if (now < f.at) continue;
       c.visible = true;
       const u = Math.min(1, (now - f.at) / 450);
       c.position.y = f.y + 0.25 * (1 - u * u);
-      if (u >= 1) { c.position.y = f.y; c.userData.fall = null; }
+      if (u >= 1) { c.position.y = f.y; c.userData.fall = null; S.falling.splice(i, 1); }
     }
   }
   V3.scene.part({
@@ -150,11 +158,11 @@
       const root = new THREE.Group(); root.name = 'sand-tray-root'; root.visible = false;
       Object.assign(root.userData, { clickable: 'sandTray', layer: 'site' });
       const tray = trayModel(); root.add(tray);
-      const S = ctx.sandTray = live = { ctx, root, tray, shells: null, sig: null, sp: null };
-      syncScene(S, 0);
+      const S = ctx.sandTray = live = { ctx, root, tray, shells: null, sig: null, sp: null, falling: [] };
+      syncScene(S);
       return root;
     },
-    update(dt, t, ctx) { if (ctx.sandTray) syncScene(ctx.sandTray, dt); },
+    update(dt, t, ctx) { if (ctx.sandTray) syncScene(ctx.sandTray); },
     dispose(ctx) { const S = ctx.sandTray; if (!S) return; S.root.removeFromParent(); if (live === S) live = null; ctx.sandTray = null; },
   });
 
@@ -208,7 +216,7 @@
         U.el('span', { class: 'tray-head-btns' }, btn('拍照', photo, '把现在的沙盘存成一张图'), btn('清空', clearAll, '把沙盘里的贝壳都收回柜子')),
         U.el('button', { class: 'hud-x', type: 'button', title: '关闭', 'aria-label': '关闭', onclick: () => T.close() }, '✕')),
       U.el('div', { class: 'tray-main' }, U.el('div', { class: 'tray-stage' }, cv, sel), strip));
-    E = { r, scene, tray, cam, cv, ring, card, count, sel, strip, status, items: [], rev: -1, dirty: false, saveT: 0, shells: null, own: new Map(),
+    E = { r, scene, tray, cam, cv, ring, card, count, sel, strip, status, drawDue: U.framePacer(), items: [], rev: -1, dirty: false, saveT: 0, shells: null, own: new Map(),
       selUid: null, drag: null, ghost: null, raf: 0, ray: new THREE.Raycaster(), ndc: new THREE.Vector2(), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -SAND) };
     cv.addEventListener('pointerdown', onDown);
     cv.addEventListener('wheel', (e) => { if (!E.selUid) return; e.preventDefault(); turn(e.deltaY > 0 ? 15 : -15); }, { passive: false });
@@ -375,8 +383,10 @@
     };
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
   }
-  function frame() {
+  function frame(now) {
     if (!E) return;
+    E.raf = requestAnimationFrame(frame);
+    if (!E.drawDue(now)) return;
     const box = E.cv.parentElement.getBoundingClientRect(), w = Math.max(200, Math.round(box.width)), h = Math.max(150, Math.round(box.height));
     if (E.cv.width !== Math.round(w * E.r.getPixelRatio()) || E.cv.height !== Math.round(h * E.r.getPixelRatio())) {
       E.r.setSize(w, h, false); E.cam.aspect = w / h;
@@ -386,7 +396,6 @@
       E.cam.position.set(0, SAND + 0.98 * s, 0.44 * s); E.cam.lookAt(0, SAND, 0.03 * s); E.cam.updateProjectionMatrix();
     }
     E.r.render(E.scene, E.cam);
-    E.raf = requestAnimationFrame(frame);
   }
   function closeEditor() {
     if (!E) return;

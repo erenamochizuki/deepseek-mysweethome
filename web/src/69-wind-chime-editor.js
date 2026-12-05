@@ -239,7 +239,10 @@
     source.addEventListener('pointermove', move); source.addEventListener('pointerup', end); source.addEventListener('lostpointercapture', end); source.addEventListener('pointercancel', end);
   }
   function draw(e, now) {
-    const w = e.plot.clientWidth, h = e.plot.clientHeight; if (e.closed) return;
+    if (e.closed) return;
+    e.raf = requestAnimationFrame(t => draw(e, t));
+    if (!e.drawDue(now)) return;
+    const w = e.plot.clientWidth, h = e.plot.clientHeight;
     if (w && h && (w !== e.w || h !== e.h)) {
       e.w = w; e.h = h; e.r.setSize(w, h, false);
       const foot = e.labels[0].offsetHeight, margin = Math.min(18, h * .05);
@@ -255,7 +258,7 @@
       e.labels.forEach((b, i) => { b.style.left = (50 + e.lines[i].x / (2 * e.cam.right)) + '%'; b.style.width = (9 / e.cam.right) + '%'; });
     }
     const phase = now / 1000 * 1.4; C.swing(e.model, phase, .23, Infinity, 0, 0); C.spin(e.model, phase);
-    e.r.render(e.scene, e.cam); e.raf = requestAnimationFrame(t => draw(e, t));
+    e.r.render(e.scene, e.cam);
   }
   C.open = slot => {
     dismiss(); if (!I.canChime()) { toast(I.ready ? '请更新本机小屋服务后再串风铃' : '小屋存档还在加载'); return; }
@@ -280,7 +283,7 @@
     const clear = button('全部取下', () => { if (!e.draft.strands.some(row => row.length)) return; e.draft.strands.forEach(row => { row.length = 0; }); changed(e); });
     const card = el('div', { class: 'hud-card chime-editor', role: 'dialog', 'aria-label': spec.name },
       el('div', { class: 'hud-card-head' }, el('span', { class: 'hud-card-title' }, spec.name), count, status, clear, closeButton()), stage, tools, strip);
-    const e = editor = { slot, spec, r, cv, cam, scene, stage, plot, ruler, marker, capacity, card, count, status, tools, drawer: strip, strand: 0, labels: [] };
+    const e = editor = { slot, spec, r, cv, cam, scene, stage, plot, ruler, marker, capacity, card, count, status, tools, drawer: strip, strand: 0, labels: [], drawDue: V3.util.framePacer() };
     for (let i = 0; i < spec.strands; i++) {
       const b = button(String(i + 1), () => { e.strand = i; e.sel = null; V3.chimes.preview(e.lines[i].items); redraw(e); }, `选择第 ${i + 1} 串`);
       b.className = 'chime-guide'; plot.append(b); e.labels.push(b);
