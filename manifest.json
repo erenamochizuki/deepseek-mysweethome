@@ -1,14 +1,14 @@
 {
-  "version": "v1.5.4",
-  "createdAt": "2026-12-01T05:06:04.128Z",
+  "version": "v1.5.5",
+  "createdAt": "2026-12-05T10:47:18.980Z",
   "defaultModel": "builtin:blue-whale-maid-twin",
   "note": "内置低双马尾和散发两款小鲸鱼；其他 YSM 模型由使用者自行导入",
   "files": [
     {
       "file": "cabin-bridge.js",
       "source": "integration/web/cabin-bridge.js",
-      "bytes": 49387,
-      "sha256": "0726933bb7012ebf0d98f1587b4b4eb2e526ac7dbd99da5c1b03263869fc7789"
+      "bytes": 49021,
+      "sha256": "3972a5ef0c914df815f0cba32fe19d03512d702eb0e13121d80fcfc6e1f3f87c"
     },
     {
       "file": "cabin-bridge.css",
@@ -61,20 +61,20 @@
     {
       "file": "home.html",
       "source": "web/build.mjs",
-      "bytes": 6886348,
-      "sha256": "b445af6e3fc0c71e5871abc14d61d9e323fa3163d66441e82464b757de60c1a8"
+      "bytes": 6912436,
+      "sha256": "c596cda42a93d52a108662ff8f3f6dae7ab03e46e4c568dfa76fe65122a05c61"
     },
     {
       "file": "cabin.html",
       "source": "web/build.mjs",
-      "bytes": 7061711,
-      "sha256": "daae413b89ebd1bf0301323cf96d2c6a7f7c41d95477c0f4ecd14f9cc4d3966b"
+      "bytes": 7087799,
+      "sha256": "5a20adda164e4b172c0ffca6187408c6a8a3287e8dc52c2727c4caed40be49b1"
     },
     {
       "file": "studio.html",
       "source": "web/build.mjs",
-      "bytes": 7067105,
-      "sha256": "ffa24792053083e8679ac82b1f10d6dbffdd944d2439096cc38b4ebb638d3b1b"
+      "bytes": 7093139,
+      "sha256": "7361bf53891a7146a95fd06e81016a7d4b70d2a582f811ca44dac19652a8d09e"
     },
     {
       "file": "说明/INVENTORY-V2.md",
@@ -98,19 +98,19 @@
       "file": "服务端/inventory-rules.mjs",
       "source": "web/src/58-inventory-rules.js",
       "bytes": 228402,
-      "sha256": "df34fe8ab1cbab4da027d24a52f1c88d2c22cae64c955ae50f65af0055e28e7f"
+      "sha256": "58e0feb1c88e7b46cbf0de6fe1f6b6cac468febd6e65ad08f7857b85af8f6c3e"
     },
     {
       "file": "使用说明.md",
       "source": "docs/RELEASE-V4.md",
       "bytes": 7918,
-      "sha256": "e62e2037810af053ecf02dd505dc89a291f458fb67e432a9ee2126d56d0b3c1b"
+      "sha256": "7367cd3c1d028decee6d4a500e4c4edb68a0906c4bf78d13038894a2a44c3e34"
     },
     {
       "file": "发布说明.md",
       "source": "发布/package.mjs",
-      "bytes": 1296,
-      "sha256": "23a76b35d9fc60be616ae04cfc8de87ec0177ee738a2bac1c7a3840d47b55bf6"
+      "bytes": 1518,
+      "sha256": "90b38a7c781d664ac82b36b3264043edcac0719f2aad16e227c1454c6a8a5b16"
     },
     {
       "file": "LICENSE.md",
