@@ -131,6 +131,8 @@
     root.traverse((o) => { if (o.isMesh) o.userData.layer = 'site'; });
     const hb = inst.bones.head;
     root.updateMatrixWorld(true);
+    // Character rigs have different local forward axes. Measure the neutral head in actor space.
+    const eyeBasis = hb.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(root.getWorldQuaternion(new THREE.Quaternion()));
     const box = new THREE.Box3().setFromObject(hb);
     // 模型自己给的头顶优先（YSM：骨骼没有网格，Box3 是空的）；量不出来就用头骨骼上方 0.3 m
     let headTop = inst.headTop && Number.isFinite(inst.headTop.y) ? inst.headTop.clone()
@@ -146,7 +148,7 @@
       if (Number.isFinite(p.x) && Number.isFinite(p.z) && Math.hypot(p.x, p.z) > 0.05) reach = { x: p.x, z: p.z };
       st.pose.value = 'stand'; inst.poseK = 0; inst.update(0, 0);
     }
-    return { inst, root, headBone: hb, headTop, height: new THREE.Box3().setFromObject(root).max.y,
+    return { inst, root, headBone: hb, headTop, eyeBasis, height: new THREE.Box3().setFromObject(root).max.y,
       rate: rateOf(inst.leg || LEG, inst.swing || SWING), handBone, handOff, reach,
       reachD: Math.hypot(reach.x, reach.z), reachYaw: Math.atan2(reach.x, reach.z) };
   }
@@ -192,10 +194,7 @@
       if (a.blinkT <= 0) { const bt = -a.blinkT; f.blink = bt < 0.05 ? 1 : bt < 0.12 ? 2 : bt < 0.17 ? 1 : 0; if (bt >= 0.17) { f.blink = 0; a.blinkT = 2 + a.rng() * 4; } }
     }
     if (inst.setLook) inst.setLook(a.look, a.lookUp > 0 ? Math.sin(Math.PI * Math.min(1, a.lookUp / 1.4)) * 0.35 : 0);   // 模型自己转头（YSM：头跟着视线）
-    if (inst.setWeather) {                     // YSM：淋雨效果；跑回家、上台阶时还淋着，到了门廊板上（转身坐下以后）就不算
-      const dry = a.shelter && /^(turn|sit|wait|up)$/.test(a.shelter.sub);
-      inst.setWeather(a.storm ? 2 : a.rainy ? 1 : 0, (a.rainy || a.storm) && !dry);
-    }
+    const wet = applyWeather(a);
     const scriptedArm = driveBehaviorAnimation(a, inst, walking);
     inst.update(dt, a.anim);
     if (inst.noOverlay) {                      // YSM 模型：骨骼轴向和旧版不同，不叠加下面这些（动作都用模型自己的动画），只撑伞
@@ -208,7 +207,7 @@
       if (inst.cheerArms && a.cheerK > 0) inst.cheerArms(ease(a.cheerK), a.cheerT != null ? a.clock - a.cheerT : 1e9);
       if (scriptedArm && a.snackKind === 'drink' && a.snackUntil > a.clock) scriptedArm(b);
       if (a.snackBottle && a.snackUntil > a.clock && (a.snackKeep || a.attentionUntil > a.clock)) inst.holdBottle?.();
-      umbrella(dt);
+      umbrella(dt, wet);
       return;
     }
     if (walking && a.gait < 1) {               // 起步 / 停下：摆幅跟着速度
@@ -223,13 +222,15 @@
     }
     if (a.lookUp > 0) { b.head.rotation.x -= Math.sin(Math.PI * Math.min(1, a.lookUp / 1.4)) * 0.35; a.lookUp = Math.max(0, a.lookUp - dt); }   // 下雨了：抬头看天
     if (scriptedArm) scriptedArm(b);
-    umbrella(dt);
+    umbrella(dt, wet);
   }
   function tick(dt) {
     const a = A;
     a.clock += dt;
     if (a.waterTrip && (V3.shallows?.closed() || HOLD || V3.backgroundPaused() || (a.waterTrip.sighting && !a.waterTrip.sighting.valid()))) finishWater();
-    if (a.waterTrip) weather();
+    const w = wxRead();
+    updateWeather(a, w);
+    if (a.waterTrip) reactToWeather(w);
     if (a.waterTrip) {
       if (a.waterTrip.phase === 'watch') {
         const trip = a.waterTrip;
@@ -242,7 +243,7 @@
         } else look(dt);
       }
       else if (a.waterTrip.phase !== 'approach') { waterTick(dt); return; }
-    } else brain(dt);
+    } else brain(dt, w);
     move(dt);
     a.anim += dt * (1 + (a.body.rate * Math.max(1, a.gait) - 1) * Math.min(1, a.gait * 4));   // 跑（gait > 1）时步频跟着快，摆幅不变
     const h = a.yLock != null ? a.yLock : heightAt(a.x, a.z, a.y);   // 坐在门廊沿上：高度定住（脚下的台阶高度不算）；屋里按现在的高度选一楼 / 阁楼
@@ -349,7 +350,7 @@
     }
     a.look += ((idle ? a.lookTo : 0) - a.look) * Math.min(1, dt * 3);
   }
-  function brain(dt) {
+  function brain(dt, w) {
     const a = A;
     if (a.behavior) return behaviorTick();
     if (a.seated) {
@@ -358,7 +359,7 @@
     }
     if (a.attentionUntil > a.clock && !HOLD) { a.look = a.lookTo = 0; return; }
     if (a.attentionUntil) { a.attentionUntil = 0; a.pose = 'stand'; if (a.storm && !a.manual && !HOLD && !a.shelter && !(REST && indoors())) shelterStart(); }
-    weather();
+    reactToWeather(w);
     look(dt);
     if (HOLD) { if (a.shelter) shelterTick(dt); return; }   // 布置模式：站在原地，什么都不做
     if (a.shelter) return shelterTick(dt);         // 打雷：跑回家、坐在门廊沿上等（别的都不做）
@@ -688,7 +689,7 @@
     if (Math.hypot(shiftX, shiftZ) > .0001) actor.yaw += U.clamp(wrap(Math.atan2(shiftX, shiftZ) - actor.yaw), -delta * 3, delta * 3);
     actor.x = point[0]; actor.z = point[1]; actor.y += (targetY - actor.y) * Math.min(1, delta * 8); actor.anim += delta;
     actor.body.root.position.set(actor.x, actor.y, actor.z); actor.body.root.rotation.y = actor.yaw;
-    inst.setWeather?.(actor.rainy ? 1 : 0, actor.rainy);
+    applyWeather(actor);
     if (inst.setActorAnimation) inst.setActorAnimation(clip, null, null, { posed: true, water });
     else if (inst.states.clip) inst.states.clip.value = clip || '';
     inst.states.pose.value = clip ? 'stand' : 'walk'; inst.update(delta, actor.anim);
@@ -1578,6 +1579,14 @@
       floatWater() { const trip = A?.waterTrip; if (trip?.phase !== 'swim') return false; trip.floating = !trip.floating; return true; },
       get floating() { return !!A?.waterTrip?.floating; },
       get pos() { return A ? [A.x, A.y, A.z] : null; },
+      eyePose() {
+        if (!A) return null;
+        const {headBone, headTop} = A.body;
+        const origin = headBone.localToWorld(headTop.clone().multiplyScalar(.66));
+        const rotation = headBone.getWorldQuaternion(new THREE.Quaternion()).multiply(A.body.eyeBasis);
+        return {origin, forward:new THREE.Vector3(0,0,1).applyQuaternion(rotation),
+          up:new THREE.Vector3(0,1,0).applyQuaternion(rotation)};
+      },
       head() {                                   // 对话框锚点：头顶上方 0.15 m；撑着伞时慢慢挪到伞尖上方
         if (!A) return new THREE.Vector3();
         const b = A.body, u = A.umb; b.root.updateMatrixWorld(true);
@@ -1839,17 +1848,28 @@
     try { w = V3.wx && V3.wx.now ? V3.wx.now() : V3.env && V3.env.state && V3.env.state.wx; } catch (e) { warn('wx', 'wx.now: ' + e); }
     return w && typeof w === 'object' && (w.rain != null || w.snow != null || w.storm != null) ? w : null;
   }
-  function weather() {
-    const a = A, w = wxRead();
+  function applyWeather(a) {
+    const kind = a.storm ? 2 : a.rainy ? 1 : 0;
+    const wet = kind > 0 && !(V3.wx?.underRoof?.(a.x, a.y, a.z) ?? indoors())
+      && !(a.shelter && /^(turn|sit|wait|up)$/.test(a.shelter.sub));
+    a.body.inst.setWeather?.(kind, wet);
+    return wet;
+  }
+  function updateWeather(a, w) {
     if (!w) return;
     const wet = Math.max(+w.rain || 0, +w.snow || 0), st = +w.storm || 0;
-    const rainy = a.rainy ? wet > 0.2 : wet > 0.3, storm = a.storm ? st >= 0.3 : st > 0.5;   // 回差，免得在门槛上来回跳
-    if (rainy && !a.rainy && !a.saidRain && !storm) {
+    a.rainy = a.rainy ? wet > 0.2 : wet > 0.3;
+    a.storm = a.storm ? st >= 0.3 : st > 0.5;
+  }
+  function reactToWeather(w) {
+    if (!w) return;
+    const a = A, storm = a.storm;
+    if (a.rainy && !a.saidRain && !storm) {
       a.saidRain = true; a.lookUp = 1.4;
       say((+w.snow || 0) > (+w.rain || 0) ? '下雪啦～' : '下雨啦～', 'think');
     }
-    const was = a.storm;
-    a.rainy = rainy; a.storm = storm;
+    const was = a.reactedStorm;
+    a.reactedStorm = storm;
     if (storm && !was) { a.saidRain = true; if (!a.manual && !a.shelter && !HOLD && !(REST && indoors())) shelterStart(); }   // 夜里已经在屋里：不往门廊跑
     else if (!storm && was) { a.saidStorm = false; if (a.shelter) shelterEnd(); }
   }
@@ -2013,8 +2033,8 @@
   const _uh = new THREE.Vector3(), _ut = new THREE.Vector3(), _ud = new THREE.Vector3(), _uy = new THREE.Vector3(0, 1, 0);
   const UMB_ARM = [-1.0, 0, 0.35];                  // 旧版 20-girl 举伞：右臂往前上举、往里收（rad）；inst.umbArm / umbFore 可以换
   const UMB_TOP = new THREE.Vector3(0, 0.1, -0.02);   // 伞尖瞄准的点：头顶上方（头骨骼局部，加在 headTop 上）
-  function umbrella(dt) {                          // 每帧：开 / 收，右手握杆，杆从手里指向头顶上方
-    const a = A, B = a.body, b = B.inst.bones, want = (a.rainy || (a.storm && a.shelter)) && !a.behavior?.can && !(a.behavior && indoors()) && !a.waterTrip?.clips.swim;
+  function umbrella(dt, wet) {                          // 每帧：开 / 收，右手握杆，杆从手里指向头顶上方
+    const a = A, B = a.body, b = B.inst.bones, want = wet && !a.behavior?.can && !a.waterTrip?.clips.swim;
     if (B.inst.noUmbrella) return;               // 导入的模型先不撑伞
     if (want && !a.umb && !a.umbFail) {
       try { a.umb = makeUmbrella(); B.root.add(a.umb.root); } catch (e) { a.umbFail = true; warn('umb', 'umbrella: ' + e); }
@@ -2066,7 +2086,7 @@
         mode: 'idle', modeT: 6, why: '', path: null, pi: 0, done: null, face: null, task: null, sub: '', subT: 0, stepK: 0,
         attentionUntil: 0, snackUntil: 0, snackKind: '', lastPoke: -Infinity, pokes: 0, seated: null, behavior: null, lying: null, cover: null, sleepyUntil: 0,
         chatT: 25, helpT: 0, lastLine: {}, subs: [], home, manual: false, holdT: 0, skip: {}, got: null, sweep: null, hurry: false, cheerT: null, cheerK: 0,
-        rainy: false, storm: false, saidRain: false, saidStorm: false, shelter: null, yLock: null, flinch: 0, lookUp: 0, umb: null, umbFail: false,
+        rainy: false, storm: false, reactedStorm: false, saidRain: false, saidStorm: false, shelter: null, yLock: null, flinch: 0, lookUp: 0, umb: null, umbFail: false,
       };
       A.y = heightAt(A.x, A.z);
       A.bodyId = pre.id;

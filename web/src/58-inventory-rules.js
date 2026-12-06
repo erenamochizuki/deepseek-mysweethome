@@ -482,6 +482,7 @@
   const gardenZone = (inv, preferred) => inv.shore?.gift?.zone || inv.garden?.zone || preferred || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const GARDEN_DAYS = Object.freeze([1, 3, 6, 9, 12]);
   const gardenStage = days => GARDEN_DAYS.filter(at => days >= at).length;
+  const HARVEST_LIMIT = 3;
   const gardenReady = pot => !!pot && pot.watered.length >= Math.max(12, pot.harvested) + 3;
   const validDay = day => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
     Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day + 'T');
@@ -496,11 +497,15 @@
     if (own(value, 'zone')) { halfDay(0, value.zone); g.zone = value.zone; }
     const p = value.pot;
     if (p !== null) {
-      bad(shape(p, ['kind','plantedAt','watered','harvested','by']) && g.seen.includes(p.kind) && time(p.plantedAt));
+      bad(shape(p, ['kind','plantedAt','watered','harvested','by'], ['harvestCount']) && g.seen.includes(p.kind) && time(p.plantedAt));
       bad(Array.isArray(p.watered) && p.watered.length <= MAX_ITEMS && Array.isArray(p.by) && p.by.length === p.watered.length && p.by.every(actor));
       bad(p.watered.every((day,i) => validDay(day) && (!i || day > p.watered[i-1])) &&
         (p.harvested === 0 || integer(p.harvested, 15, p.watered.length)) && (p.watered.length < 12 || own(g.bloomed, p.kind)));
-      g.pot = { kind: p.kind, plantedAt: p.plantedAt, watered: p.watered.slice(), harvested: p.harvested, by: p.by.slice() };
+      // Older pots record only the most recent harvest day. A late first harvest still counts as one.
+      const harvestCount = own(p, 'harvestCount') ? p.harvestCount : Number(p.harvested > 0);
+      bad(p.harvested === 0 ? harvestCount === 0 :
+        integer(harvestCount, 1, Math.min(HARVEST_LIMIT - 1, Math.floor((p.harvested - 12) / 3))));
+      g.pot = { harvestCount, kind: p.kind, plantedAt: p.plantedAt, watered: p.watered.slice(), harvested: p.harvested, by: p.by.slice() };
     }
     return g;
   }
@@ -518,7 +523,7 @@
       if (p) conflict('pot_busy');
       if (!g.seeds[cmd.kind]) conflict('no_seed');
       g.seeds[cmd.kind]--;
-      g.pot = { kind: cmd.kind, plantedAt: now, watered: [], harvested: 0, by: [] };
+      g.pot = { kind: cmd.kind, plantedAt: now, watered: [], harvested: 0, harvestCount: 0, by: [] };
       return { kind: cmd.kind };
     }
     if (!p) conflict('pot_empty');
@@ -536,7 +541,10 @@
       if (!gardenReady(p)) conflict('not_ready');
       const result = addSeeds(g, p.kind, hash01(cmd.id) < .5 ? 1 : 2);
       p.harvested = p.watered.length;
-      return result;
+      p.harvestCount++;
+      const withered = p.harvestCount === HARVEST_LIMIT;
+      if (withered) g.pot = null;
+      return { ...result, harvestCount: p.harvestCount, withered };
     }
     g.pot = null;
     return { kind: p.kind };
@@ -915,7 +923,7 @@
 
   const R = {
     CHIME_SLOTS, CHIME, emptyChimes, decoratable, chimeable,
-    gardenDay, gardenZone, gardenStage, gardenReady, GARDEN_DAYS,
+    gardenDay, gardenZone, gardenStage, gardenReady, GARDEN_DAYS, HARVEST_LIMIT,
     TANKS, tankOf, fishSlots, usedSlots, fitsBerth, fitsTank, homeDay, growthStage, ISLET_STAGES, departureStage, friendAt,
     fishTraits, fishCm, fishPatterns, reefUid, fishLengthLabel, fishCaptures, fishCrowns,
     VERSION, FORMAT, FORMAT_V1, TRAY, PATTERNS, PRICE, TRASH_COIN, SELL_LIMIT, CROWN, SIZE_SPAN, SHELL_LOANS, FISH, REEF_FISH, FISH_FORMS, halfDay, encounter, fishAt, reefAt, fishFormAt, fishFormName, knownForms,

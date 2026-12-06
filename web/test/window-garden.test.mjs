@@ -54,6 +54,35 @@ test('十二日首花，再浇三日收种；重试同一操作不会多领', as
   water(start + 17 * dayMs); assert.ok(R.gardenReady(s.inventory.garden.pot));
 });
 
+test('第三次实际收种才凋谢，旧盆晚收按一次接续，新种从零计数', () => {
+  const { R, s, run, plant, water } = plot(); run(seed); plant();
+  const garden = s.inventory.garden;
+  for (let i = 0; i < 24; i++) water(start + i * dayMs);
+  const harvest = i => run({ op:'garden_harvest', id:'pick-' + i });
+  const first = harvest(1);
+  assert.equal(first.harvestCount, 1);
+  assert.equal(first.withered, false);
+  const old = structuredClone(s.inventory);
+  delete old.garden.pot.harvestCount;
+  assert.equal(R.parseInventory(old).garden.pot.harvestCount, 1);
+  const bloom = garden.bloomed[kind];
+  for (let i = 24; i < 27; i++) water(start + i * dayMs);
+  const second = harvest(2);
+  assert.equal(second.harvestCount, 2);
+  assert.equal(R.parseInventory(s.inventory).garden.pot.harvestCount, 2);
+  for (let i = 27; i < 30; i++) water(start + i * dayMs);
+  const last = harvest(3);
+  assert.equal(last.withered, true);
+  assert.equal(last.harvestCount, 3);
+  assert.equal(garden.pot, null);
+  assert.equal(garden.seeds[kind], first.gained + second.gained + last.gained);
+  assert.equal(garden.bloomed[kind], bloom);
+  assert.throws(() => harvest(4), /pot_empty/);
+  plant();
+  assert.equal(garden.pot.harvestCount, 0);
+  assert.equal(garden.pot.watered.length, 0);
+});
+
 test('旧档补空花盆，带首花记录的备份往返，拒绝重复日期', () => {
   const { R, s, run, plant, water } = plot(); const old = R.empty(); delete old.garden;
   for (const inv of [old,{found:{}, placements:{}, trash:0, cleaned:0}]) assert.deepEqual(R.parseInventory(inv).garden, R.empty().garden);
