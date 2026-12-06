@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import Rules, { catalog, validateHouseArchive, validateModelArchive } from '../web/dist/inventory-rules.mjs';
+import Rules, { CATALOG, catalog, validateHouseArchive, validateModelArchive } from '../web/dist/inventory-rules.mjs';
 export { validateHouseArchive, validateModelArchive };
 
 const FILE = 'cabin-inventory.json';
@@ -110,9 +110,18 @@ export function createInventoryStore({ dataDir, webRoot, clock = Date.now }) {
       if (Object.keys(state.seen).length > MAX_LEDGER) throw new InventoryError(400, 'inventory_capacity');
       persist(dir, file, state);
     },
-    assistantSummary() {
+    assistantSummary(guide) {
       const s = read();
       const inv = s.inventory;
+      let progress;
+      if (guide === 'collection' || guide === 'fish') {
+        const beach = guide === 'collection';
+        const entries = beach ? CATALOG.kinds.filter(k => k.category === 'collectible') :
+          Object.entries({ ...Rules.FISH, ...Rules.REEF_FISH }).map(([id, name]) => ({ id, name }));
+        const discovered = new Set(beach ? Object.keys(inv.found) : inv.shore.observed);
+        progress = { unlocked: [], locked: [] };
+        for (const { id, name } of entries) progress[discovered.has(id) ? 'unlocked' : 'locked'].push(name);
+      }
       const placed = new Map();
       for (const item of Object.values(inv.placements || {})) {
         if (item && typeof item.kind === 'string') placed.set(item.kind, (placed.get(item.kind) || 0) + 1);
@@ -123,7 +132,7 @@ export function createInventoryStore({ dataDir, webRoot, clock = Date.now }) {
       const snacks = (inv.snacks || []).map(({ sku, left }) => ({ sku, portions: left }));
       const fish = (inv.shore?.fish || []).map(({ kind, name, form, fed }) => ({ kind, ...(name ? { name } : {}), ...(form ? { form } : {}), fed }));
       return {
-        ok: true, rev: s.rev, coins: inv.coins,
+        ok: true, rev: s.rev, coins: inv.coins, ...(progress && { guide: progress }),
         snacks: { packages: snacks.length, portions: snacks.reduce((n, item) => n + item.portions, 0), items: snacks },
         fish: { count: fish.length, residents: fish, observedKinds: inv.shore?.observed || [] },
         collectibles: { kinds: collectibles.length, total: collectibles.reduce((n, item) => n + item.count, 0), items: collectibles },
@@ -214,7 +223,7 @@ export function createInventoryHandler(options) {
       guard(req);
       if (req.method === 'GET') {
         const store = createInventoryStore(options);
-        return sendJson(res, 200, summary ? store.assistantSummary() : store.get());
+        return sendJson(res, 200, summary ? store.assistantSummary(new URL(req.url, 'http://localhost').searchParams.get('guide')) : store.get());
       }
       if (!summary && req.method === 'POST') {
         const data = await readJson(req);

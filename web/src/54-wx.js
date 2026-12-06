@@ -368,5 +368,5 @@ void main() {
       : k === 'storm' ? { rain: Math.max(0.6, n), storm: n } : null;
     force = o ? Object.assign({ kind: k, cloud: 1, rain: 0, snow: 0, storm: 0 }, o) : null;
   };
-  V3.wx = { now: wxNow, set: (o) => { force = o || null; }, strike: () => { if (live && V3.R.camera) strike(live, V3.R.camera, wxNow()); } };
+  V3.wx = { underRoof: (x, y, z) => y < roofY(x, z), now: wxNow, set: (o) => { force = o || null; }, strike: () => { if (live && V3.R.camera) strike(live, V3.R.camera, wxNow()); } };
 })(window.V3);

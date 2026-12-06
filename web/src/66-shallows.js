@@ -75,6 +75,10 @@
     const standOff=sign*(halfAlong+clearance);
     cam.position.copy(tank.localToWorld(new THREE.Vector3(alongX?standOff:0,y,alongX?0:standOff)));
     cam.layers.set(0);cam.lookAt(tank.localToWorld(new THREE.Vector3(0,y,0)));cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+    return captureScene(cam,root,tankPhotoWidth,tankPhotoHeight);
+  }
+  function captureScene(cam,root,width,height) {
+    const R=V3.R, renderer=R.renderer;
     const source = renderer.domElement;
     if (source.width < 2 || source.height < 2) return null;
     const size = renderer.getSize(new THREE.Vector2()), dpr = renderer.getPixelRatio();
@@ -85,8 +89,8 @@
     try {
       // Resize the drawing buffer for a full-resolution photo without changing the canvas layout.
       renderer.setRenderTarget(null);
-      renderer.setDrawingBufferSize(tankPhotoWidth, tankPhotoHeight, 1);
-      renderer.setScissor(0, 0, tankPhotoWidth, tankPhotoHeight);
+      renderer.setDrawingBufferSize(width, height, 1);
+      renderer.setScissor(0, 0, width, height);
       renderer.setScissorTest(false);
       // Only the photo camera excludes the photographer; preserve the scene visibility.
       R.camera.layers.enable(1);
@@ -111,6 +115,21 @@
       finally { renderer.setRenderTarget(target, face, mip); }
     }
   }
+  V3.cabinTools?.register({
+    name:'whale_eye_view', description:'从小鲸鱼此刻眼前拍一张小屋场景。',
+    parameters:{type:'object',properties:{}},
+    run() {
+      const actor=V3.actor, pose=actor?.eyePose?.();
+      if (!pose || !V3.R?.scene || !V3.R.renderer) return {ok:false,error:'actor_unavailable'};
+      const cam=new THREE.PerspectiveCamera(65,16/9,.025,400);
+      cam.position.copy(pose.origin);
+      cam.up.copy(pose.up);
+      cam.lookAt(pose.origin.clone().add(pose.forward));
+      cam.updateMatrixWorld(true);
+      const image=captureScene(cam,actor.root,768,432);
+      return image ? {ok:true,image} : {ok:false,error:'capture_failed'};
+    }
+  });
   let tankCapturePending=false;
   const ownerTankVisit={interrupt:true,preempt:true,run:true,together:true};
   const tankVisitOptions={...ownerTankVisit,seconds:6,text:'',photoOnly:true};

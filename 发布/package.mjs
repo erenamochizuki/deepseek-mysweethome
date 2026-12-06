@@ -16,7 +16,7 @@ const arg = (name) => { const i = process.argv.indexOf('--' + name); return i > 
 const p2 = (n) => String(n).padStart(2, '0');
 const now = new Date();
 const DATE = arg('date') || `${now.getFullYear()}${p2(now.getMonth() + 1)}${p2(now.getDate())}`;
-const VERSION = arg('version') || 'v1.5.5';
+const VERSION = arg('version') || 'v1.5.6';
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 if (!/^\d{8}$/.test(DATE)) throw new Error('--date 需要八位日期 YYYYMMDD');
@@ -113,9 +113,9 @@ const RELEASE_NOTE = [
   `# 海边小屋 / 小鲸鱼之家 ${VERSION}`, '',
   '网页小屋 + 工作台 + Minecraft 模组。', '',
   '## 这一版新增', '',
-  '- 在「设置 → 运行」中可将前台帧率上限设为 12～60 帧/秒，默认 60。调低帧率时，小屋按原来的速度推进角色动作和游戏时间。', '',
-  '- 场景抗锯齿可选自动（最高 4×）、2× 或关闭，调整后立即生效并保存。门廊沙盘和零食篮会在库存变化时更新物品。', '',
-  '- 新增可选的 Clawd 螃蟹外观与戳击互动。退出小屋时会释放图形资源，并清理弹窗监听器。', '',
+  '- 窗台上的花每株可以收三次种子，第三次收种后就能在空盆里播种。旧存档中已经收过种的花从一次算起。', '',
+  '- 小鲸鱼走到屋檐下会收伞，角色模型能区分雨天和雷暴。小屋新增第一视角取景工具，支持该工具的助手可以拍下她眼前的景色。', '',
+  '- 助手可分别查询海滩收藏和鱼类图鉴中已发现、待发现的种类。拾物记录可附带种类与花纹。', '',
   '## 包里有什么', '',
   '- home.html：游玩页（干净的玩法，不带调试工具）',
   '- cabin.html：完整版（布置模式、房屋调试、?fb=1 反馈工具）',

@@ -21,7 +21,9 @@
     // 只比较当地的两个日历日期，夏令时的长短日也各算一天。
     const age = Math.max(1, 1 + (Date.parse(day) - Date.parse(planted)) / 86400000);
     const watered = pot.watered.includes(day);
-    let next = '花已经开了。';
+    let next = rules.gardenReady(pot) ? '种子熟了，可以收了。' :
+      `再浇 ${Math.max(12, pot.harvested) + 3 - days} 天可以收种。`;
+    next += `已收 ${pot.harvestCount}/${rules.HARVEST_LIMIT} 次，最后一次收种后花会凋谢。`;
     if (stage < 5) next = `再浇 ${rules.GARDEN_DAYS[stage] - days} 天就会${names[stage + 1]}。`;
     return { stage, watered, title: plantName(pot.kind) + ' · ' + names[stage],
       record: `种下第 ${age} 天，已浇水 ${days} 天。${watered ? '今天已浇水。' : '今天还没浇水。'}`, next };
@@ -52,7 +54,11 @@
         // 同一个操作产生两条日志，分别给它们稳定的事件编号。
         if (result.firstBloom) report('garden_bloom', id + '-bloom', `窗台上的${name}第一次开花了。`, waterDetail);
       }
-      if (op === 'garden_harvest') report(op, id, `你收下了 ${result.gained} 颗${seedName(actual)}。`, { ...detail, gained: result.gained });
+      if (op === 'garden_harvest') {
+        const ending = result.withered ? `这是第三次收种，${name}已经凋谢，花盆可以重新播种了。` : '';
+        report(op, id, `你收下了 ${result.gained} 颗${seedName(actual)}。` + ending,
+          { ...detail, gained: result.gained, harvestCount: result.harvestCount, withered: result.withered });
+      }
       if (op === 'garden_clear') toast('花盆已经腾空了。');
       return result;
     } finally { pending = false; refresh(); }
@@ -124,7 +130,7 @@
     menu.confirm = null;
     const p = progress(inv);
     body.append(el('strong', { class: 'garden-plant-name' }, p.title)); text(p.record);
-    text(p.stage === 5 ? (rules.gardenReady(pot) ? '种子熟了，可以收了。' : '花后每浇满三天，可以收一回种子。') : p.next);
+    text(p.next);
     action('water', p.watered ? '今天已浇水' : '浇水', () => water('player'), p.watered);
     action('inspect', '看看', inspect);
     action('harvest', '收种子', () => perform('garden_harvest'), !rules.gardenReady(pot));

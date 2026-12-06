@@ -70,6 +70,39 @@ test('new records during upload survive the older ACK; reload retries and keeps 
   assert.ok(restored.every(r => r.action === 'shell'));
 });
 
+test('shell detail survives reload and only the legacy schema rejection retries with the original IDs', async () => {
+  const strictSchema = { ok: false, status: 400, data: { ok: false, error: 'events 必须是 1~24 条严格的 {id,at,action} 记录' } };
+  const offline = { ok: false, status: 503 };
+  const ack = rows => ({ ok: true, data: { ok: true, ackIds: rows.map(row => row.id) } });
+  const cases = [
+    { replies: [ack], clears: true },
+    { replies: [strictSchema, ack], clears: true },
+    { replies: [strictSchema, strictSchema], clears: false },
+    { replies: [offline], clears: false },
+    { replies: [{ ...strictSchema, data: { ok: false, error: 'invalid action' } }], clears: false },
+    { replies: [strictSchema], clears: false, withDetail: false },
+  ];
+  for (const { replies, clears, withDetail = true } of cases) {
+    const first = make();
+    first.emit('game:collect', { by: 'girl', kind: { category: 'collectible', id: withDetail ? 'scallop' : undefined }, instance: { pat: 'iris' } });
+    first.advance(1);
+    first.emit('actor:behavior', { kind: 'read', phase: 'action' });
+    const restored = make({ disk: first.disk }), sent = [];
+    restored.setUploader(rows => {
+      const reply = replies[sent.length];
+      sent.push(plain(rows));
+      return typeof reply === 'function' ? reply(rows) : reply;
+    });
+    await restored.chat(() => success({}));
+    assert.equal(sent.length, replies.length);
+    assert.equal(sent[0][0].kind, withDetail ? 'scallop' : undefined);
+    assert.equal(sent[0][0].pat, withDetail ? 'iris' : undefined);
+    if (sent.length === 2) assert.deepEqual(sent[1], sent[0].map(({ id, at, action }) => ({ id, at, action })));
+    assert.equal(restored.disk.size, clears ? 0 : 2);
+    if (!clears && withDetail) assert.equal(JSON.parse([...restored.disk.values()][0]).pat, 'iris');
+  }
+});
+
 test('Shanghai lunch starts only in window and is skipped on same day after completion, not cancellation', () => {
   const m = make({ start: '2026-11-12T11:29:59+08:00', live: true });
   m.tick(); assert.deepEqual(m.calls, []);

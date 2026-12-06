@@ -44,7 +44,7 @@
         if (!k?.startsWith(PREFIX)) continue;
         try {
           const r = JSON.parse(get(k)), id = k.slice(PREFIX.length);
-          if (ID.test(id) && Number.isSafeInteger(r?.at) && r.at > 0 && isAction(r.action)) map.set(k, { id, at: r.at, action: r.action });
+          if (ID.test(id) && Number.isSafeInteger(r?.at) && r.at > 0 && isAction(r.action)) map.set(k, { id, at: r.at, action: r.action, ...(r.action === 'shell' && r.kind ? {kind:r.kind} : {}), ...(r.action === 'shell' && r.kind && r.pat ? {pat:r.pat} : {}) });
         } catch (_) { /* ignore invalid local data */ }
       }
     } catch (_) { /* private browser or quota fallback */ }
@@ -55,7 +55,17 @@
     if (!uploader || (!force && Date.now() < retryAt)) return Promise.resolve(false);
     const snapshot = records().slice(-LIMIT);
     if (!snapshot.length) { retryAt = Date.now() + 1500; return Promise.resolve(true); }
-    uploading = Promise.resolve().then(() => uploader(snapshot.map(([, r]) => r))).then(result => {
+    const rows = snapshot.map(([, r]) => r);
+    uploading = Promise.resolve().then(async () => {
+      const result = await uploader(rows);
+      // Older bridges accept exactly three fields. Their validation failure commits no records.
+      if (result?.status === 400 && result.data?.ok === false &&
+          result.data.error === 'events 必须是 1~24 条严格的 {id,at,action} 记录' &&
+          rows.some(r => r.action === 'shell' && r.kind)) {
+        return uploader(rows.map(({ id, at, action }) => ({ id, at, action })));
+      }
+      return result;
+    }).then(result => {
       const ids = result?.ok && result.data?.ok && result.data.ackIds;
       if (!Array.isArray(ids)) return false;
       const ack = new Set(ids);
@@ -82,10 +92,10 @@
     const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
     return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-');
   }
-  function record(action, at = Date.now()) {
+  function record(action, at = Date.now(), kind, pat) {
     const id = newId();
-    const key = PREFIX + id, data = { id, at, action };
-    if (!set(key, JSON.stringify({ at, action }))) memory.set(key, data);
+    const key = PREFIX + id, data = { id, at, action, ...(kind ? {kind} : {}), ...(kind && pat ? {pat} : {}) };
+    if (!set(key, JSON.stringify(data))) memory.set(key, data);
     const all = records();
     for (const [k] of all.slice(0, Math.max(0, all.length - LIMIT))) drop(k);
     void flush();
@@ -235,7 +245,7 @@
     if (action === 'meal' && (e.phase === 'completed' || e.phase === 'cancelled')) lunchStartedDay = '';
   });
   V3.on('game:collect', e => {
-    if (e?.by === 'girl' && e.kind?.category !== 'trash') record('shell');
+    if (e?.by === 'girl' && e.kind?.category !== 'trash') record('shell', Date.now(), e.kind?.id, e.instance?.pat ?? e.operation?.pat ?? e.item?.pat);
   });
   V3.on('ready', () => { tick(); setInterval(tick, 1500); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });

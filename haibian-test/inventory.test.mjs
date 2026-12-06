@@ -184,6 +184,22 @@ test('bounded validation and corrupt-file failures cannot mutate the directory',
   assert.deepEqual(fs.readdirSync(privateRoot), []);
 });
 
+test('图鉴记得已卖光的藏品和只在远礁观察过的鱼', () => {
+  const at = Date.UTC(2026, 11, 6);
+  const store = createInventoryStore({ dataDir: isolated(), clock: () => at });
+  store.post(collect('guide-shell', 100, 'scallop'));
+  store.post({ op:'sell', id:'guide-sell', uids:['guide-shell'] });
+  const beach = store.assistantSummary('collection').guide;
+  assert.deepEqual(beach.unlocked, ['扇贝']);
+  assert.equal(beach.locked.length, 64);
+  assert.ok(!beach.locked.includes('扇贝'));
+  assert.ok(store.get().inventory.found.scallop.n === 0);
+  const epoch = Rules.encounter(at), reefKind = Rules.reefAt(epoch)[0];
+  const observed = store.post({ op:'shore_watch', id:'guide-reef', epoch, kind:reefKind });
+  assert.equal(observed.applied, true);
+  assert.deepEqual(store.assistantSummary('fish').guide.unlocked, [Rules.REEF_FISH[reefKind]]);
+});
+
 function call(port, { method = 'GET', headers = {}, body, chunked = false, requestPath = route } = {}) {
   return new Promise((resolve, reject) => {
     if (body !== undefined && !chunked) headers = { 'Content-Length': Buffer.byteLength(body), ...headers };
@@ -265,6 +281,10 @@ test('production HTTP dispatch guards requests and commits concurrent pickups on
     fish: { count: 0, residents: [], observedKinds: [] },
     collectibles: { kinds: 0, total: 0, items: [] },
   });
+  const guide = async view => (await call(port, { requestPath: '/api/cabin/assistant-summary?guide=' + view })).value.guide;
+  const fishGuide = await guide('fish');
+  assert.deepEqual(fishGuide.unlocked, []);
+  assert.deepEqual(fishGuide.locked, Object.values({ ...Rules.FISH, ...Rules.REEF_FISH }));
   const summaryPost = await call(port, { method: 'POST', requestPath: '/api/cabin/assistant-summary', headers });
   assert.equal(summaryPost.status, 405);
   assert.deepEqual(summaryPost.value, { ok: false, error: 'method_not_allowed' });
