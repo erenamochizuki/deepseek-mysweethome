@@ -1,5 +1,9 @@
 # 生活手账的商店
 
+## 2026-12-22 水饺跟随生活菜谱
+
+生活任务的 recipeId 传到家具互动。`house-dumpling` 不会启动电饭煲，角色取餐时移动碗显示蒸饺模型，完成后上报带任务编号的 `meal_eat`，中途取消不记作已吃。桥接按该事件形成「吃了水饺」时间线素材，不增加米饭计数。其余餐食和手动电饭煲沿用原逻辑。验证：`node test/cabin-life-browser.mjs`、`node test/furniture-play-browser.mjs`、`node --test test/furniture-play.test.mjs`。
+
 2026-12-19 桌面兼容修复。本机小屋使用 Edge 100，遇到只用 dvh 的高度规则时会按内容收缩，在 1684×898 的窗口中只显示一行四件。手账和预览先用 vh 给出高度，再让支持 dvh 的浏览器覆盖。购买提示改用普通样式类。手账的「刷新」只读数据，更新网页后请在小屋窗口按 Ctrl+R。
 
 用本机 Edge 复测时，在 web 目录设置 CABIN_BUILD_DIR 指向新构建的目录，BROWSER_PATH 指向 msedge.exe，运行 `node test/life-shop-desktop.mjs`。两个场景都要显示 24 种食材，且能打开预览并翻看 35 种零食。该测试在隔离的浏览器中使用临时库存。兼容修复前的文件保存在 `D:/Dafeiyu/_backups/shop-height-20261219`。

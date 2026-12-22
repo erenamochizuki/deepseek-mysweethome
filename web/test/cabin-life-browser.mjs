@@ -120,9 +120,18 @@ try {
     await V3.cabinLife.heartbeat();
     V3.emit('actor:behavior',{kind:'eat',phase:'action'});
     V3.emit('actor:behavior',{kind:'eat',phase:'completed'});
-    return [cooking,V3.actor.said,V3.cabinLife.mealTitle];
+    return [cooking,V3.actor.said,V3.cabinLife.mealTitle,V3.cabinLife.mealRecipeId];
   });
-  assert.deepEqual(selected,['番茄炒蛋饭','今天吃番茄炒蛋饭，开动啦。','']);
+  assert.deepEqual(selected,['番茄炒蛋饭','今天吃番茄炒蛋饭，开动啦。','','']);
+  task={kind:'meal',id:'dumpling-task',title:'水饺',recipeId:'house-dumpling',seconds:20};
+  const dumpling=await page.evaluate(async()=>{
+    let waits=0;
+    V3.actor.behavior=null;
+    V3.furniturePlay.mealReady=()=>{waits++;return false;};
+    await V3.cabinLife.heartbeat();
+    return [V3.cabinLife.mealTitle,V3.cabinLife.mealRecipeId,V3.actor.said,waits];
+  });
+  assert.deepEqual(dumpling,['水饺','house-dumpling','今天吃水饺，开动啦。',0],'dumplings start without waiting for the rice cooker');
   assert.deepEqual(errors,[]);
   assert.deepEqual(await page.evaluate(()=>window.__errors),[]);
   console.log('生活手账浏览器测试通过，包括七个栏目、订单、文本、手机宽度、活动分派与重复回执。');

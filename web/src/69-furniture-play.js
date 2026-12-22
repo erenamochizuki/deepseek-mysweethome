@@ -32,7 +32,7 @@
     return 'v4-furniture-play:1:' + (h >>> 0).toString(16);
   };
   let live = null, panel = null, selected = null, lastPanel = '';
-  // The cooker whose rice the character's running eat behaviour (65-girl-actor) uses: { owner: live, key, user, picked }.
+  // The cooker or life recipe attached to the character's running eat behaviour: { owner: live, key, user, picked, recipeId, taskId }.
   // Only counts while she really is at that meal, so a link can never keep the buttons waiting for nobody.
   let meal = null;
   const mealOf = r => { const a = V3.actor, b = meal && meal.owner === live && meal.key === r.key && a ? a.behavior : null; return !!b && b.kind === 'eat'; };
@@ -271,7 +271,14 @@
         d.root.name = 'furniture-play:bowl'; d.root.visible = false; d.root.userData.noPick = true;
         for (const m of d.meshes) { m.userData.noPick = true; m.userData.layer = 'site'; m.raycast = () => {}; m.castShadow = true; m.receiveShadow = true; }
         me.root.add(d.root);
-        me.bowl = { root: d.root, meshes: d.meshes, materials: d.materials, cooker: null, mode: 0, k: 1,
+        const dumplings = V3.pantryModels?.build?.('dumpling_meal') || null;
+        if (dumplings) {
+          dumplings.name = 'furniture-play:dumpling-meal'; dumplings.visible = false;
+          dumplings.position.y = 6 / 128; dumplings.scale.setScalar(2.2);
+          dumplings.userData.noPick = true; dumplings.raycast = () => {};
+          d.root.add(dumplings);
+        }
+        me.bowl = { root: d.root, meshes: d.meshes, materials: d.materials, dumplings, cooker: null, mode: 0, k: 1, active: false,
           spot: new THREE.Vector3(), from: new THREE.Vector3(), at: new THREE.Vector3() };
       }
     } catch (e) { V3.err('furniture-play bowl: ' + (e && e.stack || e)); }
@@ -279,20 +286,27 @@
   }
   function bowlSync(me, dt) {
     const a = V3.actor, link = meal && meal.owner === me && meal.picked ? meal : null;
-    let r = link ? me.items.get(link.key) : null, b = me.bowl || null, mode = 0;
-    if (r && r.home && r.state.bowl && a && a.mealBowl && (b = bowlMake(me))) mode = a.mealBowl(b.spot);
+    let r = link && link.key ? me.items.get(link.key) : null, b = me.bowl || null, mode = 0;
+    const dumplingMeal = link?.recipeId === 'house-dumpling';
+    if (link && a && a.mealBowl && (dumplingMeal || (r && r.home && r.state.bowl)) && (b = bowlMake(me))) mode = a.mealBowl(b.spot);
     if (!b) return;
-    if (!mode) r = null;
+    if (!mode || dumplingMeal) r = null;
     const was = b.cooker;
     if (was !== r) {
       b.cooker = r;
       if (was) dishesShow(was, true);
       if (r) dishesShow(r, false);
     }
-    b.root.visible = !!r;
-    if (!r) { b.mode = 0; return; }
+    b.active = !!mode;
+    b.root.traverse(o => { if (o.name === 'vox:rice' || o.name === 'rice') o.visible = !dumplingMeal; });
+    if (b.dumplings) b.dumplings.visible = !!mode && dumplingMeal;
+    b.root.visible = !!mode;
+    if (!mode) { b.mode = 0; return; }
     if (b.mode !== mode) {
-      if (!b.mode) { r.home.getWorldPosition(b.at); r.home.getWorldQuaternion(b.root.quaternion); }   // just taken: it starts where the counter bowl stands
+      if (!b.mode) {
+        if (r?.home) { r.home.getWorldPosition(b.at); r.home.getWorldQuaternion(b.root.quaternion); }
+        else b.at.copy(b.spot);
+      }
       b.from.copy(b.at); b.k = 0; b.mode = mode;
     }
     b.k = Math.min(1, b.k + dt / GLIDE[mode]);
@@ -300,7 +314,7 @@
     at.x = f.x + (to.x - f.x) * s; at.y = f.y + (to.y - f.y) * s; at.z = f.z + (to.z - f.z) * s;
     me.root.worldToLocal(b.root.position.copy(at));
   }
-  // ---- Meal link: the rice follows what the character really does, not the click ----
+  // ---- Meal link: the serving follows the selected recipe and what the character really does, not the click ----
   // 盛到碗里 / 吃饭 start her real eat behaviour (65-girl-actor: walk to the counter, take the bowl, sit at the table, eat). The bowl
   // fills when she takes it ('actor:meal' pickup), empties when she has finished ('completed'), and stays served if she is
   // interrupted after taking it, so 吃饭 tries again. interrupt: a button press may turn her round from an idle stroll.
@@ -581,7 +595,7 @@
     const me = live; if (!me || !me.ready) return;
     me.time += dt;
     syncSwitches(me);
-    if (me.bowl && me.bowl.cooker) bowlSync(me, dt);   // only while a bowl travels: the meal events start and end that (an idle frame does nothing here)
+    if (me.bowl?.active) bowlSync(me, dt);   // only while a bowl travels: the meal events start and end that (an idle frame does nothing here)
     for (const r of me.items.values()) {
       if (r.kind === 'tv') tvDraw(r, me.time);
       if (r.kind === 'cooker') {
@@ -633,6 +647,11 @@
   // served, else a pot that is ready. The reducer only fills an empty bowl from a ready pot, so nothing is served twice.
   V3.on('actor:meal', e => {
     if (!live || !live.ready || !e || e.step !== 'pickup') return;
+    const lifeTask = V3.cabinLife?.task;
+    if (V3.cabinLife?.mealRecipeId === 'house-dumpling') {
+      meal = { owner: live, key: null, user: false, picked: true, recipeId: 'house-dumpling', title: V3.cabinLife.mealTitle || '水饺', taskId: String(lifeTask?.id || '') };
+      bowlSync(live, 0); drawPanel(true); return;
+    }
     let r = meal && meal.owner === live ? live.items.get(meal.key) : null;
     if (!r || r.kind !== 'cooker') {
       r = null; let ready = null;
@@ -648,6 +667,13 @@
     if (!e || e.kind !== 'eat' || (e.phase !== 'completed' && e.phase !== 'cancelled') || !meal) return;
     const link = meal, r = link.owner === live ? live.items.get(link.key) : null; meal = null;
     if (live) bowlSync(live, 0);
+    if (link.recipeId === 'house-dumpling') {
+      if (e.phase === 'completed' && link.picked) V3.emit?.('game:cabin-event', {
+        type: 'meal_eat', id: link.taskId ? 'meal_eat_' + link.taskId : undefined, at: Date.now(),
+        text: '吃了水饺', detail: { name: '水饺', recipeId: 'house-dumpling', taskId: link.taskId },
+      });
+      drawPanel(true); return;
+    }
     if (!r || r.kind !== 'cooker') return;
     if (e.phase === 'completed') { if (cookerSet(r, 'eat')) speak(link.user ? '吃饱啦，谢谢你陪我吃饭。' : '吃饱啦。'); }
     else if (link.user) tell(r.state.bowl ? '这顿饭被打断了，碗里的饭还在，再点「吃饭」就好。' : V3.characterText('小鲸鱼没走到灶台，饭还在锅里，再点一次就好。'));

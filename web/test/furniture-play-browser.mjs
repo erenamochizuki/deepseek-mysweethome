@@ -39,6 +39,32 @@ try{
  assert.equal(await page.evaluate(k=>V3.furniturePlay.state().items.find(r=>r.key===k).state.bowl,cooker),false);
  await page.reload({waitUntil:'load'});await page.waitForFunction(()=>window.__READY&&V3.furniturePlay.state().ready,{timeout:120000});
  assert.equal(await page.evaluate(k=>V3.furniturePlay.state().items.find(r=>r.key===k).state.channel,tv),1);
+ const dumpling=await page.evaluate(()=>{
+  const part=V3.scene.parts.find(p=>p.id==='furniture-play'), task={id:'browser-dumpling',kind:'meal',title:'水饺',recipeId:'house-dumpling'};
+  V3.cabinLife={task,get mealTitle(){return this.task.title;},get mealRecipeId(){return this.task.recipeId;}};
+  V3.actor.behavior={kind:'eat'};V3.actor.mealBowl=out=>{out.set(0,1,0);return 1;};
+  window.__mealEvents=[];V3.on('game:cabin-event',e=>window.__mealEvents.push(e));
+  const inspect=()=>{
+   const bowl=V3.models.current().root.getObjectByName('furniture-play:bowl');let dumplings=false,rice=false;
+   bowl?.traverse(o=>{if(o.name==='furniture-play:dumpling-meal')dumplings=o.visible;if((o.name==='vox:rice'||o.name==='rice')&&o.visible)rice=true;});
+   const p=new THREE.Vector3();bowl?.getWorldPosition(p);
+   return {visible:!!bowl?.visible,dumplings,rice,position:p.toArray()};
+  };
+  V3.emit('actor:meal',{step:'pickup'});part.update(.1,.1);return inspect();
+ });
+ const {position:bowlPosition,...dumplingState}=dumpling;
+ assert.deepEqual(dumplingState,{visible:true,dumplings:true,rice:false},'the carried dumpling bowl shows dumplings without rice');
+ await page.evaluate(async p=>{await V3.view(`cam=${p[0]+.22}_${p[1]+.27}_${p[2]+.22}_${p[0]}_${p[1]+.035}_${p[2]}`);await V3.nextFrames(4);},bowlPosition);
+ await page.screenshot({path:path.join(out,'dumplings.png')});
+ const outcome=await page.evaluate(()=>{
+  const part=V3.scene.parts.find(p=>p.id==='furniture-play');
+  V3.emit('actor:behavior',{kind:'eat',phase:'cancelled'});const cancelled=window.__mealEvents.length;
+  V3.actor.behavior={kind:'eat'};V3.emit('actor:meal',{step:'pickup'});part.update(.1,.2);
+  V3.emit('actor:behavior',{kind:'eat',phase:'completed'});return {cancelled,events:window.__mealEvents};
+ });
+ assert.equal(outcome.cancelled,0,'an interrupted meal is not logged as eaten');
+ assert.equal(outcome.events.length,1);assert.equal(outcome.events[0].type,'meal_eat');
+ assert.equal(outcome.events[0].id,'meal_eat_browser-dumpling');assert.equal(outcome.events[0].text,'吃了水饺');assert.equal(outcome.events[0].detail.recipeId,'house-dumpling');
  assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.__errors||[]),[]);
- console.log('PASS real clicks TV channels, cooker cooking/serving/eating and reload persistence');
+ console.log('PASS real clicks TV/cooker, preserved rice state, and rendered/logged the dumpling life meal');
 }finally{await browser.close();await srv.close();}

@@ -150,5 +150,18 @@
     }
   }
 
-  Object.assign(V3.pantryArt.draw,{bread,egg,meat,chicken,beef,fish,shrimp,tofu});
+  function dumpling_meal(g) {
+    const {place,profile} = V3.snackArt;
+    const pleat = 0xe3d0b0;
+    for (const [x,z,scale,yaw] of [[-9,-6,.72,-.22],[9,-6,.72,.22],[-9,6,.72,.22],[9,6,.72,-.22]]) {
+      const d=place(g,x,0,z,scale,yaw);
+      profile(d,[[0,6.5,4.5],[1,8.5,5.8],[4,9.2,6.3],[7,7.5,5.4],[9,4.6,3.5],[10,1,1]],14,
+        (j)=>[0xf0e2c4,0xf8edda,0xfff5e3,0xf1dfbd,0xe6d0ac,0xe0c9a3][Math.min(5,Math.max(0,j))]);
+      d.beam([-7,6.1,0],[0,9.2,0],.8,.5,pleat);
+      d.beam([0,9.2,0],[7,6.1,0],.5,.8,pleat);
+      for (const px of [-4,-2,0,2,4]) d.beam([px,6.5,-2],[px*.82,8.2,0],.32,.18,pleat);
+    }
+  }
+
+  Object.assign(V3.pantryArt.draw,{bread,egg,meat,chicken,beef,fish,shrimp,tofu,dumpling_meal});
 })(window.V3);
