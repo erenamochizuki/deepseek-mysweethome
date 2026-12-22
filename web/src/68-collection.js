@@ -68,7 +68,8 @@
     if (!inv) return out;
     const label = (slot) => (V3.shellControls ? V3.shellControls.label(slot) : slot);
     for (const [slot, p] of Object.entries(inv.placements)) if (p.uid) out.set(p.uid, { slot, text: '摆在' + label(slot) });
-    for (const t of (inv.tray && inv.tray.items) || []) out.set(t.uid, { tray: true, text: '在展示盒' });
+    for (const t of inv.sill?.items || []) out.set(t.uid, { slot: 'loft-window', text: '摆在阁楼窗台' });
+    for (const t of inv.tray?.items || []) out.set(t.uid, { tray: true, text: '摆在门廊沙盘' });
     if (inv.shore?.loan) out.set(inv.shore.loan, { loan: true, text: '寄居蟹正背着' });
     for (const [slot, c] of Object.entries(inv.chimes || {})) for (const b of c.strands.flat()) out.set(b.uid, { text: '挂在' + R().CHIME_SLOTS[slot].name });
     return out;

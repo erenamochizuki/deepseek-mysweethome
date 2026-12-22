@@ -224,7 +224,12 @@
     if (!drawing.image) return;
     reveal(drawing, 1);
     if (drawing.job) drawing.job.resolve(true);
-    else { unsaved = drawing; void saveLocal(drawing); }
+    else {
+      // Only a finished manual sheet reaches this branch. Replaying an
+      // existing QQ or private artwork never creates a second receipt.
+      V3.cabinLife?.reportDrawing(drawing.title, Math.max(1,Math.round((Date.now()-drawing.startedAt)/1000)));
+      unsaved = drawing; void saveLocal(drawing);
+    }
   }
   function behavior(e) {
     if(e.kind!=='draw' || !live)return;
@@ -233,6 +238,7 @@
         session=startingJob.sheet || sketch();
         external=null;
       }else session=startingJob ? {image:startingJob.image,job:startingJob} : {};
+      session.startedAt=Date.now();
       if(session.image)reveal(session,0);
       else { live.g.fillStyle='#fff4d9';live.g.fillRect(0,0,live.canvas.width,live.canvas.height);live.map.needsUpdate=true; }
     } else if(e.phase==='action' && session)session.onsite=true;

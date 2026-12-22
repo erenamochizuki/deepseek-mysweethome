@@ -127,7 +127,19 @@
     for(const z of [-10.25,10.25]) { const f=(x,y)=>[x,y,z];g.quad(f(-8,2.6),f(8,2.6),f(8.2,17),f(-8.5,16.3),0x203c39,[0,0,z]);for(const x of [-6,-2,4])g.quad(f(x,3).map((v,k)=>k===2?v*1.001:v),[x+.7,3,z*1.001],[x+1.3,15.7,z*1.001],[x+.6,15.7,z*1.001],0x355147,[0,0,z]); }
     for(const [x,y,a] of [[-13,11,.3],[-9,21,-.5],[-3.5,25,1.1],[5,21,.2],[14,9,-.8],[2,31,-.5],[11,17,1],[-15,7,-.5],[-3,20,1.4]]) oval(g,x,y,9.9,1.15,1.9,.45,0xe7d9be,a,0,7);
   }
-  A.food={blueberry:berry,cake,bread,cookie,marshmallow,nori,chips,fish_cracker:fish,onigiri};A.cream=cream;A.strawberry=strawberry;
+  function roastedSweetPotato(g) {
+    profile(g,[[0,5],[1.5,9],[5,12],[11,14],[18,13],[24,10],[28,5]],20,
+      (j,i)=>[0x452923,0x583126,0x74402d,0x8b5034][Math.max(0,Math.min(3,j))],
+      (p,a,i,j)=>[p[0]*(.86+.14*Math.sin(j*.7)),p[1],p[2]]);
+    // A split in the roasted skin shows the warm gold flesh inside.
+    const flesh=place(g,0,15.2,12.25,.82,-.08);
+    profile(flesh,[[0,2.4],[1,4.6],[5.5,4.9],[10,3.6],[12,1.2]],16,
+      (j,i)=>j<2?0xffc45c:0xf3a13b);
+    for(const [x,y,z] of [[-8,8,8],[7,20,8],[-5,24,6],[8,10,6]]) {
+      line(g,[[x-2,y-1,z],[x,y,z+1],[x+2,y+1,z]],.62,0x34221f);
+    }
+  }
+  A.food={blueberry:berry,cake,bread,cookie,marshmallow,nori,chips,fish_cracker:fish,onigiri,roasted_sweet_potato:roastedSweetPotato};A.cream=cream;A.strawberry=strawberry;
   A.food.birthday_cake = g => birthdaySlice(place(g,0,0,-22));
   A.birthdayRound = birthdayRound;
 })(window.V3.snackArt);

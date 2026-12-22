@@ -40,7 +40,7 @@
       if (c && c.root) c.root.traverse(o => {
         const key = o.userData.clickable;
         // 花盆、她和可操作家具由各自模块提供当前可点的对象，不缓存旧目标。
-        if (key && key !== 'girl' && key !== 'furniture' && key !== 'windowGarden') (o.userData.clickAlways ? always : indoor).push(o);
+        if (key && key !== 'girl' && key !== 'furniture' && key !== 'windowGarden' && key !== 'shellSill') (o.userData.clickAlways ? always : indoor).push(o);
       });
     }
     // indoor targets only count while the roof is off (楼层 一楼/阁楼); with the roof on they sit inside a closed house.
@@ -79,6 +79,7 @@
     if (t.what === 'shellBox') return true;
     if (t.what === 'recipeDesk') return V3.models.current()?.states?.floor?.value === 'ground';
     if (t.what === 'windowGarden') return !!V3.windowGarden?.open;
+    if (t.what === 'shellSill') return !!V3.sandTray?.open && V3.models.current()?.states?.floor?.value === 'loft';
     if (t.what === 'shellDecor') return !!(V3.collection && V3.game.inventory()?.placements[t.obj.userData.shellDecorSlot]);
     if (t.what === 'cabinTrash') return !!V3.cabinTrash;
     if (t.what === 'snackBasket') return !!V3.snackBar;
@@ -129,7 +130,12 @@
     }
     if (t.what === 'cabinTrash') { V3.cabinTrash.dispose(); return true; }
     if (t.what === 'snackBasket') { V3.snackBar.toggle(true); return true; }   // 冰箱上的零食篮：打开零食栏
-    if (t.what === 'sandTray') { V3.sandTray.open(); return true; }            // 门廊上的沙盘展示盒：打开编辑器
+    if (t.what === 'sandTray' || t.what === 'shellSill') {
+      V3.shore?.close();
+      const panel = V3.sandTray.open(t.what === 'shellSill' ? 'sill' : 'tray');
+      if (panel) V3.shoreView?.focus(t.what, t.obj, panel);
+      return true;
+    }
     if (t.what === 'shellDecor') {
       const p = V3.game.inventory()?.placements[t.obj.userData.shellDecorSlot];
       if (!p || !V3.collection) return false;

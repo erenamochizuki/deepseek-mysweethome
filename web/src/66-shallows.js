@@ -58,7 +58,7 @@
   }
   const tankPhotoWidth = 1600, tankPhotoHeight = 900;
   const tankPhotoMaxLength = 2 * 1024 * 1024;
-  function tankViewImage(actor) {
+  async function tankViewImage(actor) {
     const R=V3.R, state=live, renderer=R?.renderer;
     const tank=state?.tank, root=actor.root, pos=actor.pos;
     if(!renderer || !R.scene || !tank?.visible || !root || !pos?.every(Number.isFinite) || !state.school.some(model=>model.visible))return null;
@@ -75,7 +75,19 @@
     const standOff=sign*(halfAlong+clearance);
     cam.position.copy(tank.localToWorld(new THREE.Vector3(alongX?standOff:0,y,alongX?0:standOff)));
     cam.layers.set(0);cam.lookAt(tank.localToWorld(new THREE.Vector3(0,y,0)));cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
-    return captureScene(cam,root,tankPhotoWidth,tankPhotoHeight);
+    // Freeze names and positions on the same frame, before JPEG decoding yields to animation.
+    const labels = state.school.filter(model => model.visible).map(model => {
+      const fish = residents().find(f => f.uid === model.userData.uid);
+      if (!fish) return null;
+      const name = [fish.name, fishLabel(fish.kind,fish.form)].filter(Boolean).join(' · ');
+      return V3.photoLabels.project(model,cam,name);
+    }).filter(Boolean);
+    const raw = captureScene(cam,root,tankPhotoWidth,tankPhotoHeight);
+    if (!raw || !labels.length) return raw;
+    try {
+      const photo = new Image(); photo.src = raw; await photo.decode();
+      return V3.photoLabels.compose(photo, labels, { fish:true });
+    } catch (err) { V3.err('fish photo labels: '+err.message); return null; }
   }
   function captureScene(cam,root,width,height) {
     const R=V3.R, renderer=R.renderer;
@@ -192,9 +204,9 @@
         const text=tankFailureMessages.get(reason)||'这次看鱼动作还没完成就结束了。';
         return {ok:false,error,text,result:{reason,phase}};
       }
-      const image=tankViewImage(actor);
+      const image=await tankViewImage(actor);
       if(!image)return {ok:false,error:'capture_failed',text:V3.characterText('小鲸鱼已经走到鱼缸边，但这次没拍到清楚的画面。'),result:{phase}};
-      return {ok:true,text:'这张画面是你站在鱼缸边、从自己眼前看到的现场。请根据画面描述确实看见的鱼和状态；看不清的就直说，不要用鱼类图鉴猜当前画面。',image,result:{fishCount:residents().length}};
+      return {ok:true,text:'这张画面是你站在鱼缸边、从自己眼前看到的现场。边缘的名字和连线或编号对应缸里的鱼。请根据画面描述确实看见的鱼和状态；看不清的就直说，不要用鱼类图鉴猜当前画面。',image,result:{fishCount:residents().length}};
     } finally {tankCapturePending=false;}
   }
   if(V3.cabinTools)V3.cabinTools.register({

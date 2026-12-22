@@ -22,7 +22,7 @@ const emptyChimes = () => ({
 });
 const emptyGarden = () => ({ seeds: {}, seen: [], bloomed: {}, pot: null });
 const emptyShore = { gift: null, loan: null, memory: null, berth: null, fish: [], observed: [], lastCatch: -1, tankTier: 0, released: [] };
-const empty = () => ({ found: {}, placements: {}, trash: 0, cleaned: 0, coins: 0, snacks: [], tray: { rev: 0, items: [] }, shore: emptyShore, chimes: emptyChimes(), garden: emptyGarden() });
+const empty = () => ({ found: {}, placements: {}, trash: 0, cleaned: 0, coins: 0, snacks: [], tray: { rev: 0, items: [] }, sill: { rev: 0, items: [] }, shore: emptyShore, chimes: emptyChimes(), garden: emptyGarden() });
 const collect = (id, at = 100, kind = 'shell', category = 'collectible') => ({ op: 'collect', id, at, kind, category });
 const place = (id, slot, returnAt) => ({ op: 'place', id, kind: 'shell', slot, by: 'player', ...(returnAt === undefined ? {} : { returnAt }) });
 const matches = (code, status = 409) => ({ code, status });
@@ -58,6 +58,37 @@ test('fresh reads do not write; pickup IDs dedupe across instances and reset', (
   assert.equal(second.post(collect('beach:a', 103)).applied, false);
   assert.deepEqual(plain(second.get().inventory), empty());
   assert.deepEqual(fs.readdirSync(dataDir), [stateFile]);
+});
+
+test('old loft display survives edits and service restarts, with a shared availability count', () => {
+  const dataDir = isolated(), file = path.join(dataDir, stateFile);
+  const slot = 'loft-window', state = Rules.freshState();
+  const { sill, ...old } = state.inventory;
+  const shells = ['a', 'b', 'c', 'd'].map(uid => ({ uid, size: 100, pat: 'mist', at: 10 }));
+  old.found.moon = { n: shells.length, first: 10, last: 10, items: shells };
+  old.placements[slot] = { id: 'single', uid: 'a', kind: 'moon', placedAt: 10, by: 'girl' };
+  const raw = JSON.stringify({ ...state, inventory: old });
+  fs.writeFileSync(file, raw);
+  const s = createInventoryStore({ dataDir });
+  assert.deepEqual(s.get().inventory.sill, { rev: 0, items: [{ uid: 'a', x: 0, z: 0, ry: 0 }] });
+  assert.equal(fs.readFileSync(file, 'utf8'), raw);
+  const items = [{ uid: 'a', x: -20, z: 7, ry: 1.2 }, { uid: 'b', x: 20, z: -7, ry: -1.2, flip: true }];
+  const cmd = { op: 'sill_set', id: 'multi', by: 'girl', via: 'chat', base: 0, items };
+  assert.equal(s.post(cmd).sillRev, 1);
+  const again = createInventoryStore({ dataDir });
+  assert.equal(again.post(cmd).applied, false);
+  assert.deepEqual(again.get().inventory.sill, { rev: 1, items });
+  assert.throws(() => s.post({ ...cmd, id: 'stale', items: [] }), matches('sill_changed'));
+  assert.throws(() => s.post({ op: 'return', id: 'old', by: 'player', slot, expectedId: 'single' }), matches('placement_changed'));
+  const sand = { op: 'tray_set', id: 'on-sand', base: 0, by: 'player', items: [items[1]] };
+  assert.throws(() => s.post(sand), matches('in_use'));
+  s.post({ ...sand, items: [{ ...items[1], uid: 'c' }] });
+  assert.deepEqual(again.assistantSummary().collectibles.items, [{ kind: 'moon', count: 4, available: 1 }]);
+  const copy = createInventoryStore({ dataDir: isolated() });
+  copy.restoreBackup(again.backup());
+  assert.deepEqual(copy.get(), again.get());
+  copy.post({ ...cmd, base: 1, id: 'clear', items: [] });
+  assert.equal(copy.assistantSummary().collectibles.items[0].available, 3);
 });
 
 test('legacy import adds once, merges date bounds, and does not latch on empty input', () => {
@@ -173,7 +204,7 @@ test('bounded validation and corrupt-file failures cannot mutate the directory',
     seen: {},
   }));
   const v1 = createInventoryStore({ dataDir: v1Dir }).get();
-  assert.deepEqual(Object.keys(v1.inventory).sort(), ['chimes', 'cleaned', 'coins', 'found', 'garden', 'placements', 'shore', 'snacks', 'trash', 'tray']);
+  assert.deepEqual(Object.keys(v1.inventory).sort(), ['chimes', 'cleaned', 'coins', 'found', 'garden', 'placements', 'shore', 'sill', 'snacks', 'trash', 'tray']);
   assert.deepEqual(v1.inventory.found.shell.items.map((x) => x.uid), ['legacy:shell:0']);
   assert.equal(v1.rev, 5);
   assert.equal(upgraded.get().rev, 0);
@@ -384,7 +415,7 @@ test('shore: new and v1 saves expose an empty shore record and upgrade without c
   const store = createInventoryStore({ dataDir: v1Dir, clock: () => SHORE_T0 });
   const upgraded = store.get();
   assert.equal(upgraded.rev, 5);
-  assert.deepEqual(Object.keys(upgraded.inventory).sort(), ['chimes', 'cleaned', 'coins', 'found', 'garden', 'placements', 'shore', 'snacks', 'trash', 'tray']);
+  assert.deepEqual(Object.keys(upgraded.inventory).sort(), ['chimes', 'cleaned', 'coins', 'found', 'garden', 'placements', 'shore', 'sill', 'snacks', 'trash', 'tray']);
   assert.deepEqual(plain(upgraded.inventory).shore, emptyShore);
   assert.equal(upgraded.inventory.coins, 0);
   assert.deepEqual(plain(upgraded.inventory).found.moon.items.map((x) => x.uid), ['legacy:moon:0', 'legacy:moon:1']);

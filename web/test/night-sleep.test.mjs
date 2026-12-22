@@ -1,5 +1,5 @@
 // The night routine: after the 23:30 diary (23:45 at the latest) she walks to the bed, lies down and sleeps until 08:00 (Shanghai time);
-// a real private reply wakes her, she sits at the computer and goes back to bed 5 minutes after the last reply.
+// private replies leave her asleep, daytime replies yield to other activities.
 //
 // Real modules together, no build, no browser, no server:   node --test test/night-sleep.test.mjs
 //   real cabin model (assets/house/house-v4.png) + 54-house-mc data, real 61-nav, real 65 actor on the bundled YSM rig, real 50-scene ctx,
@@ -324,49 +324,24 @@ test('no diary event at all: she goes to bed at 23:45, sleeps through the night 
   assert.deepEqual(c.uploaded, Array(evening + 1).fill('read'), 'the evening and the morning reading are logged, nothing about the night');
 });
 
-test('page opened at 02:00: asleep shortly after, also after a reload; a reply at night = computer, wait 5 minutes after the last reply, back to bed', async t => {
+test('page opened at 02:00: asleep shortly after, also after a reload; private replies never wake her', async t => {
   const c = await cabin(t, { start: '2026-11-13T02:00:00+08:00' });
   c.until(() => c.a.behavior?.kind === 'sleep', 3, 'page opened inside the window: to bed at once');
   c.until(c.asleep, 120);
   c.assertInBed('02:00');
   assert.ok(c.clock.now - Date.parse('2026-11-13T02:00:00+08:00') < 90000, 'asleep within a minute and a half of opening the page');
-  const chair = c.HB.furnInstances('desk_chair')[0].cell, atDesk = () => Math.hypot(c.a.root.position.x - (chair[0] + 0.5), c.a.root.position.z - (chair[2] + 0.5)) < 0.6;
-
   c.to('03:00:00'); c.step(2); c.assertInBed('03:00');
-  const t0 = c.clock.now;
-  c.feed('reply_private');                                     // she really answered the owner's private message
-  c.until(() => c.a.behavior?.kind === 'reply_private', 6, 'gets up for the reply');
-  c.assertUp('woken');
-  assert.equal(c.a.behavior.hold, true, 'this visit to the computer waits for more');
-  c.until(() => c.a.behavior?.phase === 'action', 60, 'at the computer');
-  assert.equal(c.a.state, 'furniture'); assert.ok(atDesk(), 'seated on the desk chair');
-  assert.equal(c.a.inst.actorAnimation.base, 'tlm:keyboard', 'typing');
-  c.step(20);                                                  // the daytime reply would be over after 12 s
-  assert.equal(c.a.behavior?.kind, 'reply_private'); assert.equal(c.a.state, 'furniture', 'she stays seated');
-  assert.equal(c.a.inst.actorAnimation.base, 'main:sit', 'done typing: sits and waits');
-  c.jump(3 * MIN - 25000); c.step(2);
-  assert.ok(c.clock.now - t0 > 3 * MIN && c.clock.now - t0 < 3 * MIN + 10000);
-  // 2026-11-14：5 分钟从这条回复到达的那一刻（feed）算起。以前 t1 取在 feed 之后 2 秒，量出来的间隔要看例行检查（每 1.5 秒）落在哪一拍，
-  // 能差 1.5 秒；她跑去电脑前变快以后拍子错开，299.7 秒就不过了（从回复到达算是 301.7 秒，旧代码 302.9 秒）
-  const replyAt = c.clock.now;
-  c.feed('reply_private');                                     // +3 min: a second reply
-  c.step(2);
-  const t1 = c.clock.now;
-  assert.equal(c.a.inst.actorAnimation.base, 'tlm:keyboard', 'types again');
-  assert.equal(c.a.behavior?.kind, 'reply_private'); assert.ok(atDesk());
-  c.jump(3 * MIN); c.step(2);                                   // 6 min after the first reply, 3 min after the second
-  assert.equal(c.a.behavior?.kind, 'reply_private', 'the second reply restarted the wait'); assert.equal(c.a.state, 'furniture');
-  c.jump(MIN + 50000); c.step(2);                               // 4 min 50-odd s after the second
-  assert.ok(c.clock.now - t1 < 5 * MIN, 'not yet 5 minutes');
-  assert.equal(c.a.behavior?.kind, 'reply_private', 'still waiting just before the 5 minutes are over'); assert.ok(atDesk());
-  c.until(() => c.a.behavior?.kind === 'sleep', 12, 'after 5 minutes without a reply she gets up and goes back');
-  const gap = c.clock.now - replyAt;
-  assert.ok(gap >= 5 * MIN && gap < 5 * MIN + 6000, 'left the computer 5 minutes after the last reply: ' + Math.round(gap / 1000) + ' s');
-  c.until(c.asleep, 60);
-  c.assertInBed('back in bed');
-  assert.deepEqual(c.events.filter(e => e.kind === 'reply_private').map(e => e.phase), ['started', 'action', 'action', 'completed']);
+  for (const delay of [0, 3 * MIN, 5 * MIN]) {
+    c.jump(delay);
+    c.feed('reply_private');
+    c.step(3);
+    c.assertInBed('still asleep after reply');
+    assert.equal(c.V.cabinNight.state().waitUntil, 0);
+  }
+  assert.equal(c.started('sleep'), 1, 'the original sleep was never interrupted');
+  assert.equal(c.started('reply_private'), 0);
   await c.flush();
-  assert.deepEqual(c.uploaded, ['reply_private', 'reply_private'], 'each real reply is logged once; sleeping and getting up are not');
+  assert.deepEqual(c.uploaded, [], 'no typing animation was performed');
 
   // A night request gets a full onsite visit, then she returns to bed.
   for (const [action, kind] of [['draw', 'draw'], ['diary', 'write_diary']]) {
@@ -528,7 +503,7 @@ test('the setting is registered the way the settings panel reads it: 房子 / �
   const f = V.game.SCHEMA.find(x => x.key === 'nightSleep');
   assert.ok(f, 'in the schema');
   assert.equal(f.type, 'toggle'); assert.equal(f.def, true); assert.equal(f.group, '房子'); assert.equal(f.label, '夜里上床睡觉');
-  assert.match(f.hint, /23:30/); assert.match(f.hint, /8:00/); assert.match(f.hint, /5 分钟/);
+  assert.match(f.hint, /23:30/); assert.match(f.hint, /8:00/); assert.match(f.hint, /夜里回消息不会打断睡眠/);
   assert.equal(V.game.get('nightSleep'), true);
   assert.equal(V.game.set('nightSleep', false), false); assert.equal(V.game.get('nightSleep'), false);
   V.emit('init');

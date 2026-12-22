@@ -150,3 +150,82 @@ test('suppresses missing, blocked and cut supports without mutating inventory or
   assert.deepEqual(V.shellDecor.objects(), []);
   assert.equal(disposed, 0, 'shared with beach, icons and collection cabinet');
 });
+
+test('empty sill can be picked; a rotated house carries every shell once, including the legacy mirror', async () => {
+  const c = await cabin(), { V, HB, h, T } = c;
+  const { ctx, part } = render(c, () => ({}));
+  const items = Array.from({ length: 10 }, (_, i) => ({ uid: 'specimen-' + i, x: i % 5 * 17 - 34, z: i < 5 ? 8 : -8, ry: i * .25, flip: i === 3 }));
+  const inventory = {
+    sill: { rev: 0, items: [] }, placements: {},
+    found: { scallop: { items: items.map(({ uid }) => ({ uid, size: 99, pat: 'plain' })) } },
+  };
+  V.game = { hosted: true, inventory: () => inventory, kind: id => V.shells.KINDS.find(k => k.id === id) };
+  V.cabinInventory = { data: { inventory } };
+  h.load(['58-cabin-tools', '58-inventory-rules', '69-sand-tray']);
+  ctx.state.floor = 'loft';
+  const [sill] = V.shellDecor.objects();
+  assert.equal(sill.userData.clickable, 'shellSill');
+  const ray = new T.Raycaster(new T.Vector3(-5, 5.75, -11.5), new T.Vector3(-1, 0, 0));
+  assert.ok(ray.intersectObject(sill, true).length, 'the exposed block under the display is also clickable');
+  inventory.placements['loft-window'] = { ...placement('first', 'scallop'), uid: items[0].uid };
+  inventory.sill = { rev: 1, items };
+  const check = p => {
+    const [holder, ...extra] = V.shellDecor.objects(), shells = [];
+    assert.equal(extra.length, 0);
+    holder.traverse(o => { if (o.userData.uid) shells.push(o); });
+    assert.deepEqual(shells.map(o => o.userData.uid), items.map(t => t.uid));
+    for (const [i, o] of shells.entries()) {
+      const t = items[i], pt = o.getWorldPosition(new T.Vector3());
+      const expected = HB.placePoint([-6.225 + t.z / 100, 6, -11.5 - t.x / 100], p);
+      assertNear([pt.x, pt.z], [expected[0], expected[2]]);
+      assert.ok(pt.y >= 6 && pt.y < 6.04);
+      assert.equal(o.rotation.y, t.ry);
+    }
+  };
+  check({ dx: 0, dz: 0, k: 0 });
+  // Rotating moves the western wall to the northern edge. Keep it inside the site (z >= -18).
+  const p = { dx: 2, dz: 1, k: 1 };
+  await HB.applyEdit(HB.placeModel(HB.model, p), { place: p, rebuild: false });
+  check(p);
+  ctx.state.floor = 'ground';
+  assert.deepEqual(V.shellDecor.objects(), []);
+  part.dispose(ctx);
+});
+
+test('clicking either shell surface frames its corners beside or above the editor and restores the camera', () => {
+  const { V3: V, window: { THREE: T } } = loadV3(['01-render', '67-shore-view', '69-interaction-hover', '91-cabin'], {
+    three: 'real', document: { readyState: 'loading', addEventListener() {} }, globals: { matchMedia: () => ({ matches: true }) },
+  });
+  const canvas = { addEventListener() {}, getBoundingClientRect() { return { left: 0, top: 0, width: this.width, height: this.height }; } };
+  const camera = new T.PerspectiveCamera(30, 1, .02, 400), ctl = new V.Orbit(camera, canvas);
+  V.R = { ctl, camera, canvas };
+  const object = new T.Group(), panel = { getBoundingClientRect() { return this.box; } };
+  object.rotation.y = Math.PI / 2;
+  object.position.set(-6, 5, -12);
+  const before = { target: [1, 2, 3], dist: 25, az: .8, el: .4 };
+  ctl.set(before);
+  V.models.current = () => ({ states: { floor: { value: 'loft' } } });
+  let opened;
+  V.sandTray = { open(key) { opened = key; panel.isConnected = true; return panel; } };
+  for (const [what, key, level, depth] of [['shellSill', 'sill', .02, .20], ['sandTray', 'tray', .35, .34]]) {
+    const hit = { what, obj: object };
+    assert.ok(V.cabinTargets.actionable(hit));
+    assert.match(V.interactionHover.label(hit), /摆贝壳/);
+    for (const [width, height, left, top] of [[1280, 720, 550, 10], [390, 844, 10, 330]]) {
+      Object.assign(canvas, { width, height }); panel.box = { left, top };
+      camera.aspect = width / height; camera.updateProjectionMatrix();
+      if (!panel.isConnected) assert.ok(V.cabinTargets.act(hit));
+      else V.emit('frame', .016);
+      assert.equal(opened, key);
+      assert.ok(ctl.dist < 8);
+      for (const x of [-.5, .5]) for (const z of [-depth, depth]) {
+        const pt = object.localToWorld(new T.Vector3(x, level, z)).project(camera);
+        const px = (pt.x + 1) * width / 2, py = (1 - pt.y) * height / 2;
+        assert.ok(px > 0 && px < width && py > 0 && py < height && (px < left || py < top), what + ' ' + [px, py]);
+      }
+    }
+    panel.isConnected = false; V.emit('frame', .016);
+    assertNear(ctl.target.toArray(), before.target);
+    assertNear([ctl.az, ctl.el, ctl.dist], [before.az, before.el, before.dist]);
+  }
+});

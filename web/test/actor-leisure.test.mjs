@@ -116,7 +116,7 @@ test('sea: while she sits on the steps she now and then plays one of the model\'
   assert.ok(c.frames.slice(from).filter(f => f.kind === 'sea' && f.phase === 'action').every(f => f.state === 'furniture'), 'seated all the time');
 });
 
-test('telescope (loft): only at night; she stands behind it, crouches (MC sneak) at the eyepiece, says things; dawn ends it', async t => {
+test('telescope (loft): at night an invitation interrupts typing, she sits at the eyepiece until dawn', async t => {
   const c = await actorCabin(t, src), { a, V } = c;
   const [scope] = c.furn('telescope');
   assert.ok(scope, 'the default loft has a telescope');
@@ -125,14 +125,18 @@ test('telescope (loft): only at night; she stands behind it, crouches (MC sneak)
   assert.deepEqual(a.behaviorAvailability('stargaze'), { available: false, reason: 'daytime' });
   V.env.state.night = V.env.state.stars = 1;
   assert.equal(a.starry, true);
+  assert.ok(a.startBehavior('reply_private'));
+  c.until(() => a.behavior?.phase === 'action', 60, 'typing');
   assert.ok(a.join('stargaze', {}), 'you click the telescope at night: she comes');
+  assert.deepEqual(phases(c.events, 'reply_private'), ['started', 'action', 'cancelled(preempted)']);
   c.until(() => a.behavior?.phase === 'action', 90, 'at the eyepiece');
-  assert.equal(a.inst.actorAnimation.base, 'main:sneaking', 'MC crouch');
-  // 站在望远镜背面（目镜那头）、面朝正面（物镜那头）
+  assert.equal(a.behavior.seated, true);
+  assert.equal(a.inst.actorAnimation.base, 'main:sit');
+  // 坐在望远镜背面（目镜那头）、面朝正面（物镜那头）
   const back = -((a.pos[0] - scope.center[0]) * Math.sin(scope.yaw) + (a.pos[2] - scope.center[2]) * Math.cos(scope.yaw));
   assert.ok(back > 0.5 && back < 0.9, 'behind the telescope by ' + back.toFixed(2));
   assert.ok(Math.abs(Math.cos(a.yaw - scope.yaw) - 1) < 0.01, 'looking along the tube');
-  assert.ok(Math.abs(a.pos[1] - scope.center[1]) < 0.05, 'on the loft floor');
+  assert.ok(Math.abs(a.pos[1] - (scope.center[1] + 0.06)) < 0.02, 'seated on the loft floor');
   assert.ok(c.frames.some(f => f.kind === 'stargaze' && f.base === 'main:run'), 'ran there (you called her)');
   const said = c.speech.length;
   c.step(40);

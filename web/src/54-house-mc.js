@@ -549,9 +549,9 @@
     if (!sd.length || !sd.some((k) => sides.includes(k))) return true;
     if (floor === 'ground') return y <= H.floorY;
     if (y < H.loftY) return true;
-    // 阁楼朝镜头的矮墙压低时，留下实际托住花盆的那一格窗台。
-    const sill = V3.shellDecor?.gardenSill?.()?.cell;
-    return !!sill && x === sill[0] && y === sill[1] && z === sill[2];
+    // 阁楼朝镜头的矮墙压低时，保留花盆和贝壳各自的窗台。
+    const supports = s => s && x === s.cell[0] && y === s.cell[1] && z === s.cell[2];
+    return !!(supports(V3.shellDecor?.gardenSill?.()) || supports(V3.shellDecor?.shellSill?.()));
   }
   // 现在画出来的房子里这一格看得见吗（剖开时上面几层、压低的墙看不见）：布置模式点选、拖动用
   HB.visibleAt = (x, y, z) => {

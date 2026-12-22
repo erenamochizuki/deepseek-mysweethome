@@ -3,7 +3,8 @@ import path from 'node:path';
 import { launchBrowser, serveFiles, WEB_DIR } from '../tools/mc-lib.mjs';
 
 const fresh = ['strawberry', 'mandarin', 'apple', 'kiwi', 'watermelon', 'mango'];
-const server = await serveFiles({ '/cabin.html': path.join(WEB_DIR, 'dist/cabin.html') });
+const buildDir = process.env.CABIN_BUILD_DIR ? path.resolve(process.env.CABIN_BUILD_DIR) : path.join(WEB_DIR, 'dist');
+const server = await serveFiles({ '/cabin.html': path.join(buildDir, 'cabin.html') });
 let browser;
 try {
   browser = await launchBrowser({ width: 1024, height: 760, gpu: 'swiftshader' });
@@ -14,18 +15,19 @@ try {
   const stock = () => page.$$eval('.shop-item', items => items.map(item => item.dataset.sku));
   await page.goto(server.url + '/cabin.html?auto=0&wx=clear&time=morning'); await ready();
   await click('.hud-shop');
-  assert.equal((await stock()).length, 34);
-  assert.deepEqual(await page.$$eval('.shop-filters button', buttons => buttons.map(button => button.textContent)), ['全部商品 · 34', '新鲜水果 · 8', '咸点与轻食 · 8','甜点 · 9','饮品 · 9']);
-  const listings={savory:['nori','bread','chips','fish_cracker','onigiri','pretzel','sandwich','dried_fish'],sweet:['cake','honey','cookie','marshmallow','pudding','madeleine','donut','berry_star','birthday_cake'],drink:['cocoa','milk','lemonade','barley_tea','matcha','peach_yogurt','sea_soda','osmanthus_oolong','bottled_milk']};
+  assert.equal((await stock()).length, 35);
+  assert.deepEqual(await page.$$eval('.shop-filters button', buttons => buttons.map(button => button.textContent)), ['全部商品 · 35', '新鲜水果 · 8', '咸点与轻食 · 8','甜点 · 10','饮品 · 9']);
+  const listings={savory:['nori','bread','chips','fish_cracker','onigiri','pretzel','sandwich','dried_fish'],sweet:['cake','honey','cookie','marshmallow','pudding','madeleine','donut','roasted_sweet_potato','berry_star','birthday_cake'],drink:['cocoa','milk','lemonade','barley_tea','matcha','peach_yogurt','sea_soda','osmanthus_oolong','bottled_milk']};
   for(const [key,skus] of Object.entries(listings)) {
     await click(`[data-shelf="${key}"]`); assert.deepEqual(await stock(),skus);
-    assert.ok(await page.$$eval('.shop-pic img',async (images, count) => {await Promise.all(images.map(image=>image.decode())); return images.length===count && images.every(image=>image.naturalWidth>1);}, skus.length));
+    const images=await page.$$eval('.shop-pic img',async (nodes,count)=>{await Promise.all(nodes.map(image=>image.decode().catch(()=>{})));return {count:nodes.length,expected:count,bad:nodes.filter(image=>image.naturalWidth<=1).map(image=>image.closest('[data-sku]')?.dataset.sku)};},skus.length);
+    assert.deepEqual(images,{count:skus.length,expected:skus.length,bad:[]},key+' item art failed '+JSON.stringify({errors, runtime:await page.evaluate(()=>window.__errors)}));
   }
   await page.focus('[data-shelf="fruit"]'); await page.keyboard.press('Enter');
   assert.deepEqual(await stock(), ['blueberry', ...fresh, 'durian']);
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-pressed')), 'true');
   assert.equal(await page.$eval('.shop-go', button => button.disabled), true);
-  await click('[data-shelf="all"]'); assert.equal((await stock()).length, 34);
+  await click('[data-shelf="all"]'); assert.equal((await stock()).length, 35);
   await click('[data-shelf="fruit"]');
   await page.evaluate(() => V3.cabinInventory.devCoins(50));
   for (const sku of fresh) {
@@ -92,5 +94,5 @@ try {
     await photograph(browser, images, path.resolve(process.argv[2]));
   }
   assert.deepEqual(errors, []);
-  console.log('PASS: 34 products, shelf filters, new arrivals purchased, keyboard feeding, saved basket, food portraits and bottle fill levels');
+  console.log('PASS: 35 products, shelf filters, new arrivals purchased, keyboard feeding, saved basket, food portraits and bottle fill levels');
 } finally { await browser?.close(); await server.close(); }

@@ -33,6 +33,7 @@
     savory('sandwich', '芝士三明治', 'box', 2, 5, '块', { colors: [0x56795e, 0xf1ddb4, 0xe5a53f], taste: '松软吐司夹着咸香芝士', desc: '两块三角吐司，切面露出芝士、生菜和番茄。' }),
     sweet('madeleine', '贝壳玛德琳', 'box', 6, 5, '块', { colors: [0x738f9e, 0xf9dfb2, 0xd5964c], taste: '焦边酥香，里面是软软的黄油蛋糕', desc: '六枚金黄的小蛋糕，背上烤出了扇贝一样的纹路。' }),
     sweet('donut', '巧克力甜甜圈', 'box', 2, 6, '个', { colors: [0x9c646d, 0xf1d4b5, 0x643a31], taste: '可可糖衣裹着松软的圈圈', desc: '两个迷你甜甜圈，巧克力糖衣上撒着彩糖针。' }),
+    sweet('roasted_sweet_potato', '烤红薯', 'box', 2, 4, '个', { colors: [0x80513a, 0xf4d19a, 0xf2a947], taste: '外皮焦香，里面甜糯软乎乎的', desc: '一盒两只刚出炉的烤红薯，掰开能看到金黄色的薯瓤。' }),
     drink('barley_tea', '焙麦茶', 'cup', 3, 3, '口', { vessel: 'mug', hot: true, colors: [0x9b6943, 0xf5ddb0, 0xad672e], taste: '暖暖的烘麦香，不带甜味', desc: '琥珀色的热麦茶，茶包的小纸签垂在陶杯边。' }),
     drink('matcha', '抹茶拿铁', 'cup', 3, 5, '口', { vessel: 'mug', hot: true, colors: [0x64836b, 0xf5e7c7, 0x80994f], taste: '一点茶苦，接着是温柔的奶香', desc: '青瓷杯里打了奶泡，抹茶上浮着一枚小叶子拉花。' }),
     drink('peach_yogurt', '白桃酸奶', 'cup', 3, 4, '口', { vessel: 'bottle', colors: [0xcf8897, 0xffedcf, 0xefbdbe], taste: '稠稠的奶香里带一点白桃酸甜', desc: '矮胖玻璃瓶装的白桃饮用酸奶，瓶盖是桃粉色。' }),

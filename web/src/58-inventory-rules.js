@@ -10,6 +10,7 @@
 //   coins           贝币（清理垃圾、卖贝壳得到；买零食花掉）
 //   snacks          [{ uid, sku, left, at }]                               一件 = 一盒 / 一袋 / 一杯（瓶），left = 还剩几份 / 几口
 //   tray            { rev, items: [{ uid, x, z, ry, flip }] }              沙盘展示盒：厘米，原点在沙盘中心（内框 TRAY.w × TRAY.d）
+//   sill            同 tray，阁楼窗台。第一枚也保留在 placements['loft-window']，兼容旧的单枚摆放和收回操作。
 // 王冠不存盘：按尺寸在本种区间里的位置算（crown）。区间以后调了，王冠跟着变。
 (function (root) {
   'use strict';
@@ -18,6 +19,7 @@
   const MAX_KINDS = 128, MAX_SLOTS = 128, MAX_ITEMS = 20000, MAX_SNACKS = 500, MAX_QTY = 20;
   const MAX_COUNT = 1_000_000_000, MAX_TIME = 253_402_300_799_999, MAX_REV = MAX_COUNT;   // 服务端自己的 id 账本另有上限
   const TRAY = Object.freeze({ w: 90, d: 60, max: 80 });            // 沙盘内框（厘米）和最多摆几枚
+  const SILL = Object.freeze({ w: 94, d: 36, max: 10 }), WINDOW = 'loft-window';
   const CHIME_SLOTS = Object.freeze({ door: Object.freeze({ strands: 5, beads: 5, length: 80, name: '门上的风铃' }),
     window: Object.freeze({ strands: 3, beads: 4, length: 45, name: '窗边的风铃' }) });
   const CHIME = Object.freeze({ minGap: 2, maxGap: 12, gap: 4 });
@@ -220,7 +222,8 @@
   // Records without a snapshot predate six-stage islets; that release could only show stages 0–2.
   const departureStage=f=>f.islandStage ?? growthStage(homeDay(f,f.releasedAt));
   const emptyShore = () => ({ gift: null, loan: null, memory: null, berth: null, fish: [], observed: [], lastCatch: -1, tankTier:0, released:[] });
-  const empty = () => ({ found: dict(), placements: dict(), trash: 0, cleaned: 0, coins: 0, snacks: [], tray: { rev: 0, items: [] }, shore: emptyShore(), chimes: emptyChimes(), garden: emptyGarden() });
+  const singleSill = (p) => p ? [{ uid: p.uid, x: 0, z: 0, ry: 0 }] : [];
+  const empty = () => ({ found: dict(), placements: dict(), trash: 0, cleaned: 0, coins: 0, snacks: [], tray: { rev: 0, items: [] }, sill: { rev: 0, items: [] }, shore: emptyShore(), chimes: emptyChimes(), garden: emptyGarden() });
   let zoneName, zoneFormat;
   function halfDay(at, zone) {
     if (zoneName !== zone || !zoneFormat) {
@@ -377,7 +380,7 @@
   function parseInventory(v, opt = {}) {
     const catalog = opt.catalog || NO_CATALOG, v1 = isV1(v);
     bad(record(v) && count(v.trash) && count(v.cleaned));
-    bad(v1 ? shape(v, ['found', 'placements', 'trash', 'cleaned']) : shape(v, ['found', 'placements', 'trash', 'cleaned', 'coins', 'snacks', 'tray'], ['shore', 'chimes', 'garden']));
+    bad(v1 ? shape(v, ['found', 'placements', 'trash', 'cleaned']) : shape(v, ['found', 'placements', 'trash', 'cleaned', 'coins', 'snacks', 'tray'], ['shore', 'chimes', 'garden', 'sill']));
     const found = parseFound(v.found, catalog, v1);
     const owner = dict();
     for (const [k, f] of Object.entries(found)) for (const it of f.items) owner[it.uid] = k;
@@ -397,9 +400,16 @@
       if (own(row, 'returnAt')) { bad(time(row.returnAt)); place.returnAt = row.returnAt; }
       placements[slot] = place;
     }
-    const inv = { found, placements, trash: v.trash, cleaned: v.cleaned, coins: 0, snacks: [], tray: { rev: 0, items: [] } };
-    inv.shore = emptyShore();
-    inv.chimes = emptyChimes();
+    const inv = { ...empty(), found, placements, trash: v.trash, cleaned: v.cleaned };
+    const first = placements[WINDOW];
+    if (own(v, 'sill')) {
+      bad(shape(v.sill, ['rev', 'items']) && count(v.sill.rev) && Array.isArray(v.sill.items));
+      // 只允许第一枚与旧摆件位重合。其余各处仍需全局互斥。
+      bad(v.sill.items[0]?.uid === first?.uid);
+      if (first) used.delete(first.uid);
+      inv.sill = { rev: v.sill.rev, items: parseDisplayItems(SILL, v.sill.items, owner, used) };
+      for (const item of inv.sill.items) used.add(item.uid);
+    } else inv.sill.items = singleSill(first);
     inv.garden = parseGarden(v.garden);
     if (v1) return inv;
     bad(count(v.coins) && Array.isArray(v.snacks) && v.snacks.length <= MAX_SNACKS && record(v.tray));
@@ -411,7 +421,7 @@
       return { uid: s.uid, sku: s.sku, left: s.left, at: s.at };
     });
     bad(shape(v.tray, ['rev', 'items']) && integer(v.tray.rev, 0, MAX_COUNT) && Array.isArray(v.tray.items));
-    inv.tray = { rev: v.tray.rev, items: parseTrayItems(v.tray.items, owner, used) };
+    inv.tray = { rev: v.tray.rev, items: parseDisplayItems(TRAY, v.tray.items, owner, used) };
     for (const item of inv.tray.items) used.add(item.uid);
     inv.shore = parseShore(v.shore, owner, used);
     if (own(v, 'chimes')) {
@@ -457,19 +467,27 @@
       bad(mm <= CHIME_SLOTS[slot].length * 10 + 1e-9);
     }
   }
-  function parseTrayItems(list, owner, used) {
-    bad(Array.isArray(list) && list.length <= TRAY.max);
+  // 编辑器和对话工具共用的厘米坐标。存档可保留旧数据中落在边线上的坐标。
+  function clampDisplay(spec, x, z, margin = 1) {
+    const axis = (value, span) => {
+      const edge = Math.max(0, span / 2 - Math.max(0, margin));
+      return round1(Math.max(-edge, Math.min(edge, value)));
+    };
+    return { x: axis(x, spec.w), z: axis(z, spec.d) };
+  }
+  function parseDisplayItems(spec, list, owner, used) {
+    bad(Array.isArray(list) && list.length <= spec.max);
     const seen = new Set();
     return list.map((t) => {
       bad(shape(t, ['uid', 'x', 'z', 'ry'], ['flip']) && id(t.uid) && !seen.has(t.uid) &&
-        num(t.x, -TRAY.w / 2, TRAY.w / 2) && num(t.z, -TRAY.d / 2, TRAY.d / 2) && num(t.ry, -1000, 1000) &&
+        num(t.x, -spec.w / 2, spec.w / 2) && num(t.z, -spec.d / 2, spec.d / 2) && num(t.ry, -1000, 1000) &&
         (t.flip === undefined || typeof t.flip === 'boolean'));
       if (owner) {
         if (!owner[t.uid]) conflict('not_owned');
         if (used && used.has(t.uid)) conflict('in_use');
       }
       seen.add(t.uid);
-      const r = { uid: t.uid, x: round1(t.x), z: round1(t.z), ry: Math.round(t.ry * 1000) / 1000 };
+      const r = { uid: t.uid, ...clampDisplay(spec, t.x, t.z, 0), ry: Math.round(t.ry * 1000) / 1000 };
       if (t.flip) r.flip = true;
       return r;
     });
@@ -640,11 +658,12 @@
         bad(shape(v, [...base, 'slot', 'base', 'bar', 'strands', 'by'], ['via']) && typeof v.slot === 'string' && own(CHIME_SLOTS, v.slot) && count(v.base) && actor(v.by) && v.bar === 'driftwood' &&
           (!own(v, 'via') || typeof v.via === 'string' && v.via.length <= 128));
         return { ...cmd, slot: v.slot, base: v.base, bar: v.bar, strands: parseStrands(v.strands, v.slot), by: v.by, ...(own(v, 'via') ? { via: v.via } : {}) };
+      case 'sill_set':
       case 'tray_set':
         bad(shape(v, [...base, 'base', 'items', 'by'], ['via']) && integer(v.base, 0, MAX_COUNT) && actor(v.by) &&
           (v.via === undefined || (typeof v.via === 'string' && v.via.length <= 128)));
         if (own(v, 'via')) cmd.via = v.via;
-        return { ...cmd, base: v.base, items: parseTrayItems(v.items), by: v.by };
+        return { ...cmd, base: v.base, items: parseDisplayItems(v.op === 'sill_set' ? SILL : TRAY, v.items), by: v.by };
       case 'legacy': {
         bad(shape(v, [...base, 'found']));
         const found = parseFound(v.found, catalog, true);
@@ -661,11 +680,12 @@
     }
   }
 
-  // 正在用的贝壳（摆件 + 沙盘）：不能卖、不能再摆
+  // 正在用的贝壳不能卖、不能再摆。编辑窗台时连同旧摆件位一起排除。
   function usedUids(inv, except) {
     const s = new Set();
     if (inv.shore?.loan) s.add(inv.shore.loan);
-    for (const p of Object.values(inv.placements)) s.add(p.uid);
+    for (const [slot, p] of Object.entries(inv.placements)) if (except !== 'sill' || slot !== WINDOW) s.add(p.uid);
+    if (except !== 'sill') for (const t of inv.sill?.items || []) s.add(t.uid);
     if (except !== 'tray') for (const t of inv.tray.items) s.add(t.uid);
     for (const [slot, design] of Object.entries(inv.chimes || {})) if (slot !== except) for (const row of design.strands) for (const b of row) s.add(b.uid);
     return s;
@@ -675,13 +695,24 @@
     for (const [k, f] of Object.entries(inv.found)) for (const it of f.items) m[it.uid] = k;
     return m;
   }
+  function replaceSill(inv, items, cmd, clock, owner) {
+    if (inv.sill.rev >= MAX_REV) conflict('inventory_limit');
+    const uid = items[0]?.uid;
+    if (uid) {
+      if (!inv.placements[WINDOW] && Object.keys(inv.placements).length >= MAX_SLOTS) conflict('inventory_limit');
+      const p = { id: cmd.id, kind: owner[uid], uid, placedAt: clock(), by: cmd.by };
+      if (own(cmd, 'returnAt')) p.returnAt = cmd.returnAt;
+      inv.placements[WINDOW] = p;
+    } else delete inv.placements[WINDOW];
+    inv.sill = { rev: inv.sill.rev + 1, items };
+  }
   function available(inv, kind) {
     const f = inv.found[kind]; if (!f) return [];
     const used = usedUids(inv);
     return f.items.filter((it) => !used.has(it.uid));
   }
   const isEmpty = (inv) => !Object.keys(inv.found).length && !Object.keys(inv.placements).length && !inv.trash && !inv.cleaned &&
-    !inv.coins && !inv.snacks.length && !inv.tray.items.length && !inv.garden?.seen.length &&
+    !inv.coins && !inv.snacks.length && !inv.tray.items.length && !inv.sill?.items.length && !inv.garden?.seen.length &&
     !Object.values(inv.chimes || {}).some(c => c.strands.some(row => row.length)) && !(inv.shore?.tankTier || inv.shore?.gift || inv.shore?.memory || inv.shore?.berth || inv.shore?.observed.length);
   const priceOf = (catalog, kindId) => PRICE[(catalog.kind(kindId) || {}).rarity] || PRICE.common;
 
@@ -807,6 +838,10 @@
         const free = available(inv, cmd.kind);
         const it = cmd.uid ? free.find((x) => x.uid === cmd.uid) : free[0];
         if (!it) conflict(cmd.uid && ownerOf(inv)[cmd.uid] === cmd.kind ? 'in_use' : 'out_of_stock');
+        if (cmd.slot === WINDOW) {
+          replaceSill(inv, singleSill(it), cmd, clock, { [it.uid]: cmd.kind });
+          return { uid: it.uid };
+        }
         const place = { id: cmd.id, kind: cmd.kind, uid: it.uid, placedAt: clock(), by: cmd.by };
         if (own(cmd, 'returnAt')) place.returnAt = cmd.returnAt;
         inv.placements[cmd.slot] = place;
@@ -817,7 +852,8 @@
         if (!place) conflict('slot_empty');
         if (cmd.expectedId !== undefined && cmd.expectedId !== place.id) conflict('placement_changed');
         if (cmd.by === 'girl' && (place.returnAt === undefined || clock() < place.returnAt)) conflict('return_not_due');
-        delete inv.placements[cmd.slot];
+        if (cmd.slot === WINDOW) replaceSill(inv, inv.sill.items.slice(1), cmd, clock, ownerOf(inv));
+        else delete inv.placements[cmd.slot];
         return { uid: place.uid };
       }
       case 'dispose': {
@@ -874,12 +910,17 @@
         inv.chimes[cmd.slot] = { rev: cmd.base + 1, bar: cmd.bar, strands: cmd.strands.map(row => row.map(b => ({ ...b }))) };
         return { slot: cmd.slot, chimeRev: cmd.base + 1 };
       }
+      case 'sill_set':
       case 'tray_set': {
-        if (cmd.base !== inv.tray.rev) conflict('tray_changed');
-        const owner = ownerOf(inv), placed = usedUids(inv, 'tray');
+        const key = cmd.op === 'sill_set' ? 'sill' : 'tray';
+        if (cmd.base !== inv[key].rev) conflict(key + '_changed');
+        if (cmd.base >= MAX_REV) conflict('inventory_limit');
+        const owner = ownerOf(inv), placed = usedUids(inv, key);
         for (const t of cmd.items) { if (!owner[t.uid]) conflict('not_owned'); if (placed.has(t.uid)) conflict('in_use'); }
-        inv.tray = { rev: inv.tray.rev + 1, items: cmd.items.map((t) => ({ ...t })) };
-        return { trayRev: inv.tray.rev };
+        const items = cmd.items.map((t) => ({ ...t }));
+        if (key === 'sill') replaceSill(inv, items, cmd, clock, owner);
+        else inv.tray = { rev: cmd.base + 1, items };
+        return { [key + 'Rev']: inv[key].rev };
       }
       case 'legacy':
         if (s.initialized || !Object.keys(cmd.found).length) return false;
@@ -926,7 +967,7 @@
     gardenDay, gardenZone, gardenStage, gardenReady, GARDEN_DAYS, HARVEST_LIMIT,
     TANKS, tankOf, fishSlots, usedSlots, fitsBerth, fitsTank, homeDay, growthStage, ISLET_STAGES, departureStage, friendAt,
     fishTraits, fishCm, fishPatterns, reefUid, fishLengthLabel, fishCaptures, fishCrowns,
-    VERSION, FORMAT, FORMAT_V1, TRAY, PATTERNS, PRICE, TRASH_COIN, SELL_LIMIT, CROWN, SIZE_SPAN, SHELL_LOANS, FISH, REEF_FISH, FISH_FORMS, halfDay, encounter, fishAt, reefAt, fishFormAt, fishFormName, knownForms,
+    VERSION, FORMAT, FORMAT_V1, TRAY, SILL, clampDisplay, PATTERNS, PRICE, TRASH_COIN, SELL_LIMIT, CROWN, SIZE_SPAN, SHELL_LOANS, FISH, REEF_FISH, FISH_FORMS, halfDay, encounter, fishAt, reefAt, fishFormAt, fishFormName, knownForms,
     InventoryError, hash01, seeded, catalogFrom, sizeRange, sizeT, crown, rollSize, rollPattern, seededTraits, legacyItem,
     pattern: (p) => PAT.get(p) || PAT.get('plain'),
     empty, isV1, parseInventory, parseCommand, apply, parseState, freshState, usedUids, available, isEmpty, priceOf,

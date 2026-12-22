@@ -20,7 +20,8 @@
     pudding:['CUSTARD','#f2d6a0','#84492d','#b88446'],onigiri:['MUSUBI','#f2e2be','#304f49','#c95a4d'],
     strawberry:['STRAWBERRIES','#f8dfbc','#315e4b','#c53d50'],mandarin:['MANDARIN','#ffebbc','#695530','#e78c30'],
     apple:['APPLE','#f6dfbf','#654736','#bc4350'],kiwi:['KIWI','#f3e8c5','#4e5739','#8cab52'],
-    watermelon:['MELON','#f9e2c5','#356a55','#da5665'],mango:['MANGO','#f9e6ac','#795036','#e8a23f']};
+    watermelon:['MELON','#f9e2c5','#356a55','#da5665'],mango:['MANGO','#f9e6ac','#795036','#e8a23f'],
+    roasted_sweet_potato:['ROASTED YAM','#f5dbad','#49302b','#e59a37']};
   const TAU=Math.PI*2, mats=new Map(), surfaces=new Map();
   function print(sku,kind) {
     const key=sku+':'+kind;if(mats.has(key))return mats.get(key);
@@ -68,6 +69,9 @@
         stroke('M-43 1 L-32 -24 0 -43 32 -24 43 1',ink,5);
         c.fillStyle=paper;c.fillRect(-15,3,30,29);c.fillRect(-6,-20,12,9);
         stroke('M-11 7 L11 28 M11 7 L-11 28',accent,3);
+      } else if(sku==='roasted_sweet_potato'){
+        path('M-42 4 Q-40 -14 -17 -24 Q14 -36 38 -15 Q48 -4 35 13 Q11 29 -29 21 Q-44 17 -42 4Z',accent);
+        stroke('M-27 5 Q-2 -5 22 5',paper,5);stroke('M-12 13 Q4 7 21 12',ink,3);
       } else if(sku==='milk'){path('M0 -36 C-8 -15 -29 -3 -29 13 A29 27 0 0 0 29 13 C29 -3 9 -17 0 -36Z',ink);stroke('M-14 11 q-2 10 9 12',paper,3.7);
       } else if(sku==='lemonade'||sku==='mandarin'){disk(0,0,36,ink);disk(0,0,32,accent);for(let i=0;i<8;i++){const a=TAU*i/8;stroke(`M0 0 L${29*Math.cos(a)} ${29*Math.sin(a)}`,paper,3);}path('M17 -30 Q21 -52 46 -48 Q39 -33 17 -30Z',ink);
       } else if(sku==='honey'){for(const [x,y] of [[-17,8],[17,8],[0,-20]]){c.beginPath();for(let i=0;i<6;i++){const a=(i+.5)*TAU/6;c[i?'lineTo':'moveTo'](x+18*Math.cos(a),y+18*Math.sin(a));}c.closePath();c.strokeStyle=ink;c.lineWidth=4;c.stroke();}

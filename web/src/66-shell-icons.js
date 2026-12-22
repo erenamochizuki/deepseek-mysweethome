@@ -105,7 +105,7 @@ void main() {
 
   let floatOK;
   // make（可选）：别的东西的图标（零食……）→ () => Object3D（几何要是缓存共用的：这里不 dispose）；view = { az, el }
-  function render(id, n, pat, make, view) {   // → Uint8Array n·n·4 (RGBA, rows bottom-up, straight alpha)
+  function render(id, n, pat, make, view, project) {   // → Uint8Array n·n·4 (RGBA, rows bottom-up, straight alpha)
     const r = V3.R && V3.R.renderer;
     if (!r) throw new Error('no renderer yet');
     if (!make && (!V3.shells || !V3.shells.has(id))) throw new Error('unknown shell');
@@ -121,6 +121,7 @@ void main() {
       r.info.autoReset = false; r.shadowMap.autoUpdate = false; r.shadowMap.needsUpdate = false;
       r.toneMapping = THREE.NoToneMapping; r.autoClear = false;
       k.scene.add(o); pose(o, id, view);
+      if (project) project(k.cam);
       r.setRenderTarget(rt1); r.setClearColor(0x000000, 0); r.clear(true, true, false);
       r.render(k.scene, k.cam);
       k.mat.uniforms.tSrc.value = rt1.texture;
@@ -135,7 +136,7 @@ void main() {
   }
 
   // RGBA rows bottom-up → PNG dataURL (sil: one flat colour, alpha × SIL_A)
-  function toURL(buf, n, sil, type, bg) {
+  function toURL(buf, n, sil, type, bg, compose) {
     const c = U.el('canvas', { width: n, height: n }), g = c.getContext('2d'), img = g.createImageData(n, n), d = img.data;
     for (let y = 0; y < n; y++) {
       const src = (n - 1 - y) * n * 4, dst = y * n * 4;
@@ -149,7 +150,7 @@ void main() {
     if (bg) {   // 不透明的图（JPEG）：先铺底色再把图画上去
       const c2 = U.el('canvas', { width: n, height: n }), g2 = c2.getContext('2d');
       g2.fillStyle = bg; g2.fillRect(0, 0, n, n); g2.drawImage(c, 0, 0);
-      return c2.toDataURL(type || 'image/png', 0.88);
+      return compose ? compose(c2) : c2.toDataURL(type || 'image/png', 0.88);
     }
     return c.toDataURL(type || 'image/png');
   }
@@ -229,7 +230,7 @@ void main() {
   // shot(make, { size, view, type, bg }) → dataURL：不缓存的离屏截图（69-sand-tray 的展示盒照片）。make 画出来的东西由调用方自己收拾
   function shot(make, o = {}) {
     const n = U.clamp(Math.round(o.size || 512), 16, 1024);
-    return toURL(render('shot', n, null, make, o.view), n, false, o.type, o.bg);
+    return toURL(render('shot', n, null, make, o.view, o.project), n, false, o.type, o.bg, o.compose);
   }
   V3.shellIcons = { RARITY, rarity, viewFor, get, preload, shot, clear: () => cache.clear(), _render: render };
 })(window.V3);

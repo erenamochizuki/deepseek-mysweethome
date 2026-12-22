@@ -70,19 +70,21 @@ test('按固定奖励时区查浇水日，首次按小屋时区；关闭、空�
   V.gardenScene.approach = () => slot.approach; tick(); assert.equal(a.behavior?.kind, WATER);
 });
 
-test('她忙时先等，半路让私聊接手，回来时玩家已浇过就收壶', async t => {
+test('浇水优先于私聊，玩家已浇过就收壶，空闲时才去电脑前', async t => {
   const { a, V, inv, calls, tick, until, events, step } = await garden(t);
   assert.ok(a.startBehavior('read')); tick(); assert.equal(a.behavior.kind, 'read');
   a.cancelBehavior(); tick(); assert.equal(a.behavior?.kind, WATER);
   V.cabinRoutine.acceptEvents([{ id: 'private-1', action: 'reply_private', at: NOON }]);
-  assert.equal(a.behavior?.kind, 'reply_private');
-  assert.equal(events.find(e => e.kind === WATER && e.phase === 'cancelled')?.reason, 'preempted');
+  assert.equal(a.behavior?.kind, WATER);
+  assert.equal(events.some(e => e.kind === WATER && e.phase === 'cancelled'), false);
   assert.equal(calls.length, 0);
-  a.cancelBehavior(); tick(); assert.equal(a.behavior?.kind, WATER);
   step(1); inv.garden.pot.watered.push('2026-11-20');
   until(() => !a.behavior, 95); assert.equal(calls.length, 0);
   assert.ok(!a.root.getObjectByName('girl-actor:watering-can')?.visible);
-  tick(); assert.equal(a.behavior, null);
+  tick(); assert.equal(a.behavior?.kind, 'reply_private');
+  inv.garden.pot.watered.length = 0;
+  tick(); assert.equal(a.behavior?.kind, WATER);
+  assert.equal(events.find(e => e.kind === 'reply_private' && e.phase === 'cancelled')?.reason, 'preempted');
 });
 
 test('出发后关闭帮忙、换种、进入后台或移走落脚点，均可在落水前取消', async t => {

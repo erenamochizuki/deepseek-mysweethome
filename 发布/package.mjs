@@ -92,6 +92,8 @@ const MODEL_SECTION = [
   '- 也可以在设置 →「角色」→「导入模型」里加载自己的 YSM 模型 zip；本机服务版会把导入的模型保存在小屋服务端。', '', '',
 ].join('\n');
 const PLAY_SECTION = [
+  '## Windows 本机服务版', '',
+  '点右下角「她现在」可开关「通知亮屏保护」。接电时，系统短暂亮屏后申请保持唤醒 60 秒。默认关闭。服务运行期间生效，关掉网页也可用。', '',
   '## 贝壳、小店和沙盘（' + VERSION + '）', '',
   '- **每一枚贝壳都不一样**：冲上岸时就定好尺寸和花纹（原色、晚霞、雾蓝、环纹、斑点，稀有的白化、虹彩）。尺寸落在这一种的最大 / 最小 5% 内会得到**大金冠 / 小金冠**，收集盒卡片右上角会显示。收集盒详情里能看到每一枚的尺寸、花纹和捡到的时间。',
   '- **小店**（右下角「小店」）：清理门廊垃圾桶每件得 1 贝币；卖贝壳常见 1、少见 3、稀有 5 贝币。带王冠的和每种最后一枚默认不卖，摆着的不能卖。新鲜水果、咸点与轻食、甜点和饮品可以分架选购。',
@@ -158,7 +160,8 @@ const assets = path.dirname(OUT);
 const staticEntries = [...sources.keys(), 'manifest.json'].map(name => [name, fs.readFileSync(path.join(OUT, name))]);
 fs.writeFileSync(path.join(assets, `haibian-cabin-${VERSION}.zip`), makeZip(staticEntries));
 const serverEntries = [
-  ...['server.mjs', 'cabin-inventory.mjs', 'cabin-progress.mjs', 'cabin-recipes.mjs', 'cabin-save.mjs'].map(name =>
+  ...['server.mjs', 'cabin-inventory.mjs', 'cabin-progress.mjs', 'cabin-recipes.mjs', 'cabin-save.mjs',
+    'cabin-power.mjs', 'CabinPower.cs'].map(name =>
     ['integration/' + name, fs.readFileSync(path.join(ROOT, 'integration', name))]),
   ...inputs.filter(([name]) => /^cabin-(bridge|gallery)\.(js|css)$/.test(name)).map(([name]) =>
     ['integration/web/' + name, fs.readFileSync(path.join(OUT, name))]),

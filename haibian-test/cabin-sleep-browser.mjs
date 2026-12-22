@@ -1,5 +1,4 @@
-// The night routine in a real browser (Edge + SwiftShader) against an isolated staging build: she goes to bed, a private reply gets her
-// to the computer, 5 minutes after the last reply she is back in bed, at 08:00 she gets up. Close-up screenshots of each stage.
+// Night routine in an isolated browser. Private replies leave her asleep until morning.
 // No live services: every /api/* call is answered by a local fixture; nothing is written outside the page and the screenshot folder.
 //
 //   CABIN_TEST_STAGE=<dir with home.html + cabin-bridge/gallery assets>   (default web/dist)
@@ -7,7 +6,7 @@
 //
 // The clock: an init script replaces Date before any page script runs, so the page believes it is 01:58 Shanghai time (Date.now(),
 // new Date() and the scene's real-time lighting all follow it; it keeps running at real speed). window.__clockSkip(ms) moves it
-// forward, used for the long waits (the 5 minutes at the computer, the rest of the night).
+// forward, used for the rest of the night.
 // The reply: handed to V3.cabinRoutine.acceptEvents in the shape cabin-bridge.js passes on from /api/cabin/state (cabinActivityEvents).
 // ?auto=1: an automated browser gets no timers otherwise (60-game), and the night routine is one of them.
 // Bed props (2026-11-12 night): the folded pyjamas + nightcap baked into the block bed are drawn as their own small mesh
@@ -294,51 +293,22 @@ try {
   await shot('sleep-3-asleep-daylight.png', 'bed');
   await shot('sleep-3-asleep-daylight-top.png', 'bedTop');
   await page.evaluate(async () => { await V3.view('time=real'); await V3.nextFrames(6); });
-  // ---- 2. she really replied to a private message: up, to the computer, typing, waiting ----
-  await page.evaluate(() => window.__clockSkip(60 * 60000));          // 03:0x
-  const fed = await page.evaluate(() => { const at = Date.now(); V3.cabinRoutine.acceptEvents([{ id: 'reply-1', at, action: 'reply_private' }]); return at; });
-  await page.waitForFunction(() => V3.actor.behavior && V3.actor.behavior.kind === 'reply_private', null, { timeout: 15000 });
-  const s2 = await st(); log('woken', s2);
-  assert.equal(s2.behavior.hold, true); assert.equal(s2.variant, 'made', 'the bed is made when she gets up'); assert.deepEqual(s2.covers, [false]);
-  { const p = await page.evaluate(() => window.__sleep.props()); assert.equal(p[0].shown, true, 'woken by the reply: pyjamas and nightcap back'); }
-  await page.waitForFunction(() => V3.actor.behavior && V3.actor.behavior.kind === 'reply_private' && V3.actor.behavior.phase === 'action', null, { timeout: 60000 });
-  await page.waitForTimeout(1500);
-  const s3 = await st(); log('typing', s3); out.typing = s3;
-  const chair = await page.evaluate(() => window.__sleep.chair());
-  assert.equal(s3.state, 'furniture'); assert.ok(Math.hypot(s3.root[0] - chair[0], s3.root[2] - chair[1]) < 0.6, 'seated on the desk chair');
-  assert.equal(s3.anim.base, 'tlm:keyboard');
-  await shot('sleep-4-at-computer.png', 'desk');
-  await shot('sleep-4-at-computer-room.png', 'room');
-  // typing is over after 12 s of her own (simulated) time; she stays seated. SwiftShader runs slower than real time, so wait for it.
-  await page.waitForFunction(() => V3.actor.inst.actorAnimation.base === 'main:sit', null, { timeout: 120000 });
-  await page.waitForTimeout(800);
-  const s4 = await st(); log('waiting', s4);
-  await propsUp('2-at-computer');
-  assert.equal(s4.behavior.kind, 'reply_private'); assert.equal(s4.state, 'furniture'); assert.equal(s4.anim.base, 'main:sit', 'sits and waits');
-  await shot('sleep-5-waiting.png', 'desk');
-  // +3 min: a second reply restarts the wait
-  await page.evaluate(() => window.__clockSkip(3 * 60000 - 20000));
-  await page.evaluate(() => V3.cabinRoutine.acceptEvents([{ id: 'reply-2', at: Date.now(), action: 'reply_private' }]));
-  const t1 = await page.evaluate(() => Date.now());
-  await page.waitForTimeout(2500);
-  const s5 = await st(); log('second reply', s5);
-  assert.equal(s5.anim.base, 'tlm:keyboard', 'types again'); assert.equal(s5.behavior.kind, 'reply_private');
-  await page.evaluate(() => window.__clockSkip(4 * 60000 + 30000));   // 4.5 min after the second reply (6.5 after the first)
-  await page.waitForTimeout(4000);
-  const s6 = await st(); log('4.5 min after the last reply', s6);
-  assert.equal(s6.behavior && s6.behavior.kind, 'reply_private', 'still at the computer before the 5 minutes are over');
-  // the last half minute in real time
-  await page.waitForFunction(() => V3.actor.behavior && V3.actor.behavior.kind === 'sleep', null, { timeout: 60000 });
-  out.leftAfterMs = await page.evaluate(t => Date.now() - t, t1);
-  assert.ok(out.leftAfterMs >= 5 * 60000 && out.leftAfterMs < 5 * 60000 + 8000, 'left the computer 5 minutes after the last reply: ' + out.leftAfterMs);
-  await shot('sleep-6-walking-back.png', 'room');
-  await asleep();
-  await page.waitForTimeout(700);
-  const s7 = await st(); log('back in bed', s7); out.back = s7;
-  inBed(s7, 'back in bed');
-  { const p = await page.evaluate(() => window.__sleep.props()); assert.equal(p[0].shown, false, 'back in bed: hidden again'); }
-  await shot('sleep-7-back-in-bed.png', 'bed');
-  await shot('sleep-7-back-in-bed-room.png', 'room');
+  // A burst of private replies during sleep must never trigger a visit to the computer.
+  await page.evaluate(() => {
+    window.__nightActions = [];
+    V3.on('actor:behavior', e => window.__nightActions.push([e.kind, e.phase]));
+    window.__clockSkip(60 * 60000);
+  });
+  for (const id of ['reply-1', 'reply-2']) {
+    await page.evaluate(id => V3.cabinRoutine.acceptEvents([{ id, at: Date.now(), action: 'reply_private' }]), id);
+    await page.waitForTimeout(2500);
+    inBed(await st(), 'asleep after ' + id);
+    await page.evaluate(() => window.__clockSkip(3 * 60000));
+  }
+  await page.waitForTimeout(2000);
+  assert.deepEqual(await page.evaluate(() => window.__nightActions), []);
+  assert.equal(await page.evaluate(() => window.__sleep.props()[0].shown), false);
+  await shot('sleep-4-after-replies.png', 'bed');
 
   // ---- 3. poke her with a real click: a sleepy answer, no wandering, back to bed ----
   await page.evaluate(() => window.__sleep.cam('bed'));
@@ -392,13 +362,13 @@ try {
   out.errors = errors;
   out.posted = posted.filter(p => p.path === '/api/cabin/behavior').map(p => { try { return JSON.parse(p.body).events.map(e => e.action); } catch (e) { return p.body; } });
   fs.writeFileSync(path.join(shots, 'sleep-result.json'), JSON.stringify(out, null, 1));
-  console.log(JSON.stringify({ hoverBed: out.hoverBed, hoverReal: out.hoverReal, idle: out.idle, bedProps: out.bedProps, build: out.build, steps: out.steps, said: out.said, leftAfterMs: out.leftAfterMs, poke: out.poke, setting: out.setting, settingShown: out.settingShown, posted: out.posted, errors: out.errors, v3errors: out.v3errors, shots: Object.keys(out.shots) }, null, 1));
+  console.log(JSON.stringify({ hoverBed: out.hoverBed, hoverReal: out.hoverReal, idle: out.idle, bedProps: out.bedProps, build: out.build, steps: out.steps, said: out.said, poke: out.poke, setting: out.setting, settingShown: out.settingShown, posted: out.posted, errors: out.errors, v3errors: out.v3errors, shots: Object.keys(out.shots) }, null, 1));
   assert.deepEqual(out.late, [], 'sleep polish: outline in bed and the model\'s idle');
   assert.deepEqual(errors, [], 'no page errors');
   assert.deepEqual(out.v3errors, [], 'no V3.err entries');
   for (const batch of out.posted) for (const action of [].concat(batch)) assert.ok(['meal', 'shell', 'read', 'diary', 'draw', 'reply_private'].includes(action), 'only whitelisted actions are uploaded: ' + action);
-  assert.ok(out.posted.flat().filter(a => a === 'reply_private').length >= 2, 'both replies were logged');
-  console.log('PASS cabin sleep browser: bedtime, night reply with the 5-minute wait, poke, 08:00, no page errors.');
+  assert.equal(out.posted.flat().includes('reply_private'), false, 'sleeping replies produced no typing log');
+  console.log('PASS cabin sleep browser: bedtime, sleep through private replies, poke, 08:00, no page errors.');
   await context.close();
 } finally {
   await browser.close();

@@ -8,6 +8,8 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import Rules, { CATALOG, catalog, validateHouseArchive, validateModelArchive } from '../web/dist/inventory-rules.mjs';
 export { validateHouseArchive, validateModelArchive };
+export const lifeSnacks = CATALOG.snacks.map(({sku, name, price, count, pack}) =>
+  ({sku, name, price, count, unit:pack === 'box' ? '盒' : pack === 'cup' ? '杯' : '袋'}));
 
 const FILE = 'cabin-inventory.json';
 const MAX_BODY = 256 * 1024;
@@ -103,6 +105,30 @@ export function createInventoryStore({ dataDir, webRoot, clock = Date.now }) {
   }
   return {
     get() { return snapshot(read()); },
+    // Service-only settlement. No client command can mint food, coins or snacks.
+    kitchen(id, cost, sku = '') {
+      const s = read();
+      if (!s.initialized || !/^[a-f0-9-]{36}$/.test(id) || !Number.isSafeInteger(cost) || cost < 0)
+        throw new InventoryError(409, 'inventory_unavailable');
+      const key = 'kitchen:' + id, hash = digest([cost,sku]);
+      if (own(s.seen, key)) {
+        if (s.seen[key] !== hash) throw new InventoryError(409, 'id_reused');
+        return;
+      }
+      if (s.rev >= MAX_LEDGER) throw new InventoryError(507, 'inventory_capacity');
+      if (s.inventory.coins < cost) throw new InventoryError(409, 'not_enough_coins');
+      if (sku) {
+        const item = catalog.snack(sku);
+        if (!item || cost !== 0) throw new InventoryError(409,'unknown_item');
+        // Body already reserved the points. Use the normal package/limit rules
+        // with a transient credit. A failed operation never persists it.
+        s.inventory.coins += item.price;
+        Rules.apply(s, {op:'buy',id:key,sku,qty:1}, {catalog,clock});
+      } else s.inventory.coins -= cost;
+      s.seen[key] = hash;
+      s.rev++;
+      persist(dir,file,s);
+    },
     backup() { return read(); },
     restoreBackup(value) {
       ensurePrivate(dir, webRoot);
@@ -122,13 +148,10 @@ export function createInventoryStore({ dataDir, webRoot, clock = Date.now }) {
         progress = { unlocked: [], locked: [] };
         for (const { id, name } of entries) progress[discovered.has(id) ? 'unlocked' : 'locked'].push(name);
       }
-      const placed = new Map();
-      for (const item of Object.values(inv.placements || {})) {
-        if (item && typeof item.kind === 'string') placed.set(item.kind, (placed.get(item.kind) || 0) + 1);
-      }
+      const used = Rules.usedUids(inv);
       const collectibles = Object.entries(inv.found || {})
         .filter(([, row]) => row && row.n > 0)
-        .map(([kind, row]) => ({ kind, count: row.n, available: Math.max(0, row.n - (placed.get(kind) || 0)) }));
+        .map(([kind, row]) => ({ kind, count: row.n, available: row.items.filter(item => !used.has(item.uid)).length }));
       const snacks = (inv.snacks || []).map(({ sku, left }) => ({ sku, portions: left }));
       const fish = (inv.shore?.fish || []).map(({ kind, name, form, fed }) => ({ kind, ...(name ? { name } : {}), ...(form ? { form } : {}), fed }));
       return {
@@ -228,7 +251,10 @@ export function createInventoryHandler(options) {
       if (!summary && req.method === 'POST') {
         const data = await readJson(req);
         options.guardGeneration?.(req, true);
-        return sendJson(res, 200, createInventoryStore(options).post(data));
+        const store = createInventoryStore(options);
+        const result = data?.op === 'consume' && options.lifeConsume
+          ? options.lifeConsume(store,data) : store.post(data);
+        return sendJson(res, 200, result);
       }
       res.setHeader('Allow', summary ? 'GET' : 'GET, POST');
       return sendJson(res, 405, { ok: false, error: 'method_not_allowed' });

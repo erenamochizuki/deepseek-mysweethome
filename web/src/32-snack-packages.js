@@ -60,6 +60,7 @@
   }
   const openTrays={
     birthday_cake:{width:98,depth:98,height:10,round:true},
+    roasted_sweet_potato:{width:70,depth:52,height:12,columns:2,spacing:25,rowGap:0,scale:.72},
     durian:{width:104,depth:70,height:13},
     dried_fish:{width:94,depth:52,height:12,columns:2,spacing:43,rowGap:14},
     berry_star:{width:76,depth:73,height:12,columns:2,spacing:34,rowGap:32},

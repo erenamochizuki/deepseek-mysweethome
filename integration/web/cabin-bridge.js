@@ -67,6 +67,7 @@
     var opt = { method: method, signal: t.signal, cache: 'no-store', headers: { accept: 'application/json' } };
     if (body !== undefined) {
       opt.headers['content-type'] = 'application/json';
+      if (path === '/power') opt.headers['x-cabin-power'] = '1';
       try { opt.body = JSON.stringify(body); } catch (e) { t.done(); return Promise.resolve({ ok: false, status: 0, data: null, netError: 'body' }); }
     }
     return fetch(API + path, opt).then(function (res) {
@@ -162,12 +163,13 @@
     function post() { return postJson('/chat', { text: String(text || ''), client: 'cabin' }, 65000); }
     return routine ? routine.chat(post) : post();
   }
-  async function shareScenePhoto(image, tank = false) {
-    var out = await postJson(tank ? '/tank-photo' : '/star-chart', { image: image }, 150000);
+  async function shareScenePhoto(image, path, message, surface, by, comparison) {
+    var out = await postJson(path, { image, surface, by, comparison }, 150000);
+    if (by === 'girl' && out.ok && out.data?.skipped) return out.data;
     var reply = typeof out.data?.reply === 'string' && out.data.reply.trim();
     var delivered = out.ok && out.data?.ok === true && out.data.qqSent === true;
     if (reply) {
-      appendMsg('me', tank ? characterText('请小鲸鱼看看鱼缸。') : characterText('给小鲸鱼看了一张星图。'));
+      if (by !== 'girl') appendMsg('me', characterText(message));
       appendMsg('her', reply);
       rememberSpoken(reply);
       if (!document.querySelector('.star-view[open]')) sayLine(reply, 'happy');
@@ -449,11 +451,11 @@
     } catch (e) { return ''; }
   }
   function renderEvents(events) {
-    if (!panelEvents) return;
-    panelEvents.textContent = '';
+    if (!eventList) return;
+    eventList.textContent = '';
     var list = Array.isArray(events) ? events.slice(-5).reverse() : [];
     if (!list.length) {
-      panelEvents.appendChild(el('div', 'cb-ev cb-ev-empty', '还没有什么家里的事'));
+      eventList.appendChild(el('div', 'cb-ev cb-ev-empty', '还没有什么家里的事'));
       return;
     }
     for (var i = 0; i < list.length; i++) {
@@ -461,7 +463,7 @@
       var row = el('div', 'cb-ev');
       row.appendChild(el('span', 'cb-ev-t', fmtTime(ev.t)));
       row.appendChild(el('span', 'cb-ev-x', window.V3?.characterEventText?.(ev) ?? String(ev.text || ev.type || '')));
-      panelEvents.appendChild(row);
+      eventList.appendChild(row);
     }
   }
   var lastPaintingNotice = '';
@@ -665,6 +667,47 @@
     return e;
   }
   var root = null, chip = null, chipText = null, panelEvents = null, chatToggle = null, chatPanel = null;
+  var eventList = null;
+
+  function mountPowerGuard(panel) {
+    var section = el('div', 'cb-power');
+    section.hidden = true;
+    var label = el('label', 'cb-power-label', '通知亮屏保护');
+    var toggle = el('input');
+    toggle.type = 'checkbox';
+    toggle.setAttribute('role', 'switch');
+    label.appendChild(toggle);
+    var hint = el('div', 'cb-power-hint', '接电时，通知点亮屏幕后保持唤醒 60 秒。');
+    var status = el('div', 'cb-power-status');
+    status.setAttribute('role', 'status');
+    section.append(label, hint, status);
+    panel.appendChild(section);
+
+    var labels = { off: '已关闭', starting: '正在启动', listening: '正在监听',
+      holding: '正在保持唤醒', retrying: '启动失败，将自动重试' };
+    var busy = false;
+    async function refresh(save) {
+      if (busy || (!save && (panel.hidden || document.hidden))) return;
+      busy = true;
+      toggle.disabled = true;
+      var result = await (save ? postJson('/power', { enabled: toggle.checked }) : getJson('/power'));
+      busy = false;
+      toggle.disabled = false;
+      var data = result.data;
+      if (!result.ok || !data?.ok) {
+        if (save) toggle.checked = !toggle.checked;
+        status.textContent = save ? '设置未确认，请重试' : '暂时无法获取状态';
+        return;
+      }
+      section.hidden = !data.supported;
+      toggle.checked = data.enabled;
+      status.textContent = (labels[data.state] || '状态未知') +
+        (data.lastTrigger ? ' · 最近触发 ' + new Date(data.lastTrigger).toLocaleString() : '');
+    }
+    toggle.addEventListener('change', function () { void refresh(true); });
+    chip.addEventListener('click', function () { void refresh(false); });
+    setInterval(function () { void refresh(false); }, 3000);
+  }
   var msgList = null, chatInput = null, chatSend = null, chatHint = null;
   var chatOpen = false;
   var sending = false;
@@ -795,6 +838,9 @@
     panelEvents = el('div', 'cb-events');
     panelEvents.setAttribute('hidden', '');
     panelEvents.appendChild(el('div', 'cb-ev-head', '最近在家里'));
+    eventList = el('div');
+    panelEvents.appendChild(eventList);
+    mountPowerGuard(panelEvents);
 
     chatToggle = el('button', 'cb-chat-toggle', characterText('和她说话'));
     chatToggle.type = 'button';
@@ -835,6 +881,14 @@
     root.appendChild(chip);
     root.appendChild(chatToggle);
     root.appendChild(chatPanel);
+    if (V3()?.cabinLife) {
+      var lifeButton = el('button', 'cb-life-toggle', '生活');
+      lifeButton.type = 'button';
+      lifeButton.title = '海音的生活';
+      lifeButton.setAttribute('aria-label', '海音的生活');
+      lifeButton.addEventListener('click', function () { V3().cabinLife.open(); });
+      root.appendChild(lifeButton);
+    }
     document.body.appendChild(root);
     function refreshIdentity() {
       if (!chatOpen) chatToggle.textContent = characterText('和她说话');
@@ -881,8 +935,17 @@
     api: {
       state: function () { return getJson('/state', 8000); },
       chat: chatRequest,
-      shareStarChart: image => shareScenePhoto(image),
-      shareTankPhoto: image => shareScenePhoto(image, true),
+      shareStarChart: image => shareScenePhoto(image, '/star-chart', '给小鲸鱼看了一张星图。'),
+      shareTankPhoto: image => shareScenePhoto(image, '/tank-photo', '请小鲸鱼看看鱼缸。'),
+      shellAutoAllowed: async () => {
+        const r = await getJson('/shell-policy', 3000);
+        return r.ok && r.data?.ok === true && r.data.allowed === true;
+      },
+      shareShellPhoto: async (image, surface, by = 'player', comparison) => {
+        if (surface !== 'sill' && surface !== 'tray') throw new Error('请选择阁楼窗台或门廊沙盘。');
+        if (by !== 'girl' && by !== 'player') throw new Error('未知的分享者。');
+        return shareScenePhoto(image, '/shell-photo', surface === 'sill' ? '请小鲸鱼看看阁楼窗台上的贝壳。' : '请小鲸鱼看看门廊沙盘里的贝壳。', surface, by, by === 'girl' ? comparison : undefined);
+      },
       queueDrawing: queueDrawing,
       generateDrawing: generateDrawing,
       event: function (type, detail, text) { return postJson('/event', { type: type, detail: detail || {}, text: text || '' }, 8000); },
