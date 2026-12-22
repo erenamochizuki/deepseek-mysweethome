@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import {launchBrowser,serveFiles,WEB_DIR} from '../tools/mc-lib.mjs';
 
-const server=await serveFiles({'/home.html':path.join(WEB_DIR,'dist/home.html')});let browser;
+const buildDir=process.env.CABIN_BUILD_DIR?path.resolve(process.env.CABIN_BUILD_DIR):path.join(WEB_DIR,'dist');
+const server=await serveFiles({'/home.html':path.join(buildDir,'home.html')});let browser;
 try {
   browser=await launchBrowser({width:1060,height:790,gpu:'swiftshader'});
   const page=await browser.newPage(), errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(server.url+'/home.html?auto=0&time=morning&wx=clear');
   await page.waitForFunction(()=>window.__READY && V3.cabinInventory.ready && V3.hud.mounted,{timeout:120000});
   const click=selector=>page.$eval(selector,button=>button.click());
-  await click('.hud-shop');assert.equal(await page.$$eval('.shop-pic[aria-haspopup=dialog]',nodes=>nodes.length),34);
+  await click('.hud-shop');assert.equal(await page.$$eval('.shop-pic[aria-haspopup=dialog]',nodes=>nodes.length),35);
   assert.ok(await page.$$eval('.shop-pic',buttons=>buttons.every(button=>!button.textContent && !button.title && button.getAttribute('aria-label') && getComputedStyle(button).cursor==='zoom-in')));
   assert.equal(await page.$eval('.shop .hud-card-head',node=>getComputedStyle(node).backgroundColor),'rgb(49, 93, 80)');
   const inventory=()=>page.evaluate(()=>JSON.stringify(V3.game.inventory())); const before=await inventory();
@@ -34,6 +35,9 @@ try {
   const released=await snapshot();await new Promise(resolve=>setTimeout(resolve,350));assert.notEqual(await snapshot(),released);
   await page.mouse.click(5,5);assert.equal(await page.$('dialog[open]'),null);assert.equal(await page.evaluate(selector=>document.activeElement.matches(selector),opener),true);
   assert.equal(await page.$eval('[data-shelf=sweet]',button=>button.getAttribute('aria-pressed')),'true');
+  await click('[data-sku=roasted_sweet_potato] .shop-pic');
+  await page.waitForSelector('.shop-view-stage canvas');
+  await click('.shop-view-back');
   await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);await click('[data-shelf=drink]');
   await page.evaluate(()=>{window.previewCamera=null;});await click('[data-sku=osmanthus_oolong] .shop-peek-name');
   const teaPosition=await snapshot();await new Promise(resolve=>setTimeout(resolve,350));assert.equal(await snapshot(),teaPosition);

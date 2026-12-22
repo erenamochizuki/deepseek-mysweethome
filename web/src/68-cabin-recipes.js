@@ -107,7 +107,9 @@
     function read(recipe) {
       nextView('read');
       const back = button('‹ 目录', showIndex, 'recipe-back');
-      content.append(el('div', { class: 'recipe-nav' }, back, button('编辑食谱', () => edit(recipe))),
+      content.append(el('div', { class: 'recipe-nav' }, back,
+        V3.cabinLife ? button('配料和点菜', () => V3.cabinLife.open('kitchen',recipe.id)) : null,
+        button('编辑食谱', () => edit(recipe))),
         el('article', { class: 'recipe-leaf' }, el('h3', {}, recipe.name), el('small', { class: 'recipe-meta' },
           byline(recipe) + '　·　' + dateLabel(recipe.updatedAt) + ' 更新'), ...sections(recipe)));
       back.focus({ preventScroll: true });

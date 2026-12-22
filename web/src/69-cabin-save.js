@@ -37,7 +37,7 @@
           !Array.isArray(data.browser.models) || !Object.hasOwn(data.browser, 'house') || !Object.hasOwn(data.browser, 'texturePack')) {
         throw new Error('小屋服务返回的存档不完整');
       }
-      return { inventory: data.inventory, recipes: data.recipes, browser: data.browser };
+      return { inventory: data.inventory, recipes: data.recipes, browser: data.browser, life: data.life };
     } finally { clearTimeout(deadline); }
   }
 
@@ -307,7 +307,9 @@
         cancel.focus();
       } catch (e) { status.className = 'set-house-msg bad'; status.textContent = '导入失败：' + e.message; busy(false); }
     });
-    return U.el('div', null, U.el('div', { class: 'set-house-btns' }, button, load), input, status);
+    return U.el('div', null, inventory.remote ? U.el('p', { class: 'set-house-msg' },
+      '服务存档包含导入的书籍全文、画册和私人生活记录。请妥善保管，避免发到群聊。') : null,
+      U.el('div', { class: 'set-house-btns' }, button, load), input, status);
   }
 
   V3.game.SCHEMA.push({ key: 'cabinSave', group: '存档', type: 'custom', render });

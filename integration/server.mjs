@@ -19,6 +19,9 @@ import { createInventoryHandler, createInventoryStore, guardLocalOrigin, readJso
 import { backupRecipes, createRecipeHandler } from './cabin-recipes.mjs';
 import { backupProgress, createProgressHandler } from './cabin-progress.mjs';
 import { createSaveGenerations } from './cabin-save.mjs';
+import { createCabinPower } from './cabin-power.mjs';
+import { createLifeService } from './cabin-life.mjs';
+import { archiveLife, restoreLife } from './life-archive.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.resolve(process.env.CABIN_WEB_ROOT || path.join(__dirname, '..', 'web', 'dist'));
@@ -323,7 +326,7 @@ function proxyCabin(req, res) {
     upRes.pipe(res);
   });
 
-  const slowRoutes = ['/api/cabin/star-chart', '/api/cabin/tank-photo', '/api/cabin/drawing/generate'];
+  const slowRoutes = ['/api/cabin/star-chart', '/api/cabin/tank-photo', '/api/cabin/shell-photo', '/api/cabin/drawing/generate'];
   const timeoutMs = slowRoutes.includes(req.url.split('?')[0]) ? 145000 : PROXY_TIMEOUT_MS;
   upstream.setTimeout(timeoutMs, () => {
     upstream.destroy();
@@ -350,15 +353,16 @@ function proxyCabin(req, res) {
 
 const { port: ARG_PORT } = parseArgs(process.argv);
 const PORT = ARG_PORT;
-const saves = createSaveGenerations({
-  dataDir: process.env.CABIN_INVENTORY_DATA_DIR || path.join(__dirname, 'state'),
-  webRoot: WEB_ROOT,
-});
+const storage = { dataDir: process.env.CABIN_INVENTORY_DATA_DIR || path.join(__dirname, 'state'), webRoot: WEB_ROOT };
+const saves = createSaveGenerations({...storage,restoreLife:(next,data)=>restoreLife(next,life.active(),data)});
+const power = createCabinPower(storage);
 const inventoryOptions = {
   get dataDir() { return saves.dataDir; },
   webRoot: WEB_ROOT, generation: saves.generation, guardGeneration: saves.guardGeneration,
   sendJson,
 };
+const life = createLifeService(inventoryOptions);
+inventoryOptions.lifeConsume = life.consume;
 const handleInventory = createInventoryHandler(inventoryOptions);
 const handleRecipes = createRecipeHandler(inventoryOptions);
 const handleProgress = createProgressHandler(inventoryOptions);
@@ -384,7 +388,7 @@ async function handleSave(req, res) {
     const inventory = createInventoryStore(inventoryOptions).backup();
     const recipes = backupRecipes(inventoryOptions);
     const browser = backupProgress(inventoryOptions);
-    return sendJson(res, 200, { ok: true, inventory, recipes, browser });
+    return sendJson(res, 200, { ok: true, inventory, recipes, browser, life:archiveLife(life.active()) });
   } catch (error) {
     if (res.destroyed || res.writableEnded) return;
     if (!req.complete) res.setHeader('Connection', 'close');
@@ -417,6 +421,9 @@ const server = http.createServer((req, res) => {
     })();
 
     if (pathname === null) return sendText(res, 400, '400 Bad Request');
+
+    if (pathname === '/api/cabin/power') return power.handle(req, res, sendJson);
+    if (pathname === '/api/cabin/life' || pathname.startsWith('/api/cabin/life/')) return life.handle(req,res,sendJson);
 
     if (pathname === '/api/cabin/health') {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -458,7 +465,7 @@ const server = http.createServer((req, res) => {
       return sendJson(res, 404, { ok: false, error: 'Not Found' });
     }
     if (pathname === '/api/cabin/behavior' || pathname === '/api/cabin/star-chart' || pathname === '/api/cabin/tank-photo'
-        || pathname === '/api/cabin/drawing' || pathname === '/api/cabin/drawing/generate') {
+        || pathname === '/api/cabin/shell-photo' || pathname === '/api/cabin/drawing' || pathname === '/api/cabin/drawing/generate') {
       const type = req.headers['content-type'];
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
       if (!/^application\/json(?:\s*;|$)/i.test(type || '')) return sendJson(res, 415, { ok: false, error: '需要 JSON 请求' });
@@ -501,16 +508,21 @@ server.on('error', (e) => {
 });
 
 server.listen(PORT, HOST, () => {
+  life.start();
+  power.load();
   console.log(`海边小屋服务已启动： http://${HOST}:${PORT}/`);
   console.log(`  静态目录：${WEB_ROOT}`);
   console.log(`  QQ 桥接反向代理： http://${BRIDGE_HOST}:${BRIDGE_PORT}`);
   console.log('  关闭：Ctrl+C（或关掉这个窗口）');
 });
+server.once('close', power.stop);
+server.once('close', life.stop);
 
 let shuttingDown = false;
 function shutdown(sig) {
   if (shuttingDown) return;
   shuttingDown = true;
+  power.stop();
   console.log(`\n[${now()}] 收到 ${sig}，正在关闭…`);
   server.close(() => {
     console.log(`[${now()}] 已关闭`);

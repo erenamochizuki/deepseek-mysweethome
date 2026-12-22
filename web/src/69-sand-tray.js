@@ -1,12 +1,5 @@
-// 69-sand-tray.js — 沙盘展示盒（V3.sandTray）：门廊上靠墙的一个木框沙盘，内框 90 × 60 cm（58-inventory-rules 的 TRAY），贝壳按真实尺寸摆在沙子上。
-// 数据：收藏存档 inventory.tray = { rev, items: [{ uid, x, z, ry, flip }] }（厘米，原点在沙盘中心，+x 右、+z 朝前；58-inventory-rules 的 tray_set）。
-//   摆在沙盘里的贝壳算「在展示」：不能卖、不能再摆到别处。
-// 三处用同一套画法（contents）：
-//   · 场景部件 'sand-tray'：门廊上的沙盘，新摆上去的贝壳一枚接一枚落下来；点它打开编辑器
-//   · 编辑器（HUD 弹窗）：自己的 WebGLRenderer。下面一排是能摆的贝壳（每一枚单独，按种类分组），拖到沙子上放下；
-//     点沙盘里的一枚选中，拖着挪、按钮转 / 翻面 / 拿走；滚轮转选中的那枚。每次改动 0.5 秒后存档（tray_set，base = 当前 rev）
-//   · snapshot()：俯视截图（主渲染器离屏画，66-shell-icons.shot），给「拍照」和小鲸鱼的工具用
-// token：tray=1 打开编辑器、traydemo=<n>（本地存档里随便摆 n 枚，截图用）
+// 共用的门廊沙盘和阁楼窗台。坐标为厘米，+x 朝右、+z 朝向观看者，存档旋转用弧度。
+// 场景、编辑、分享和小鲸鱼的摆放工具共用同一份实例和尺寸。
 (function (V3) {
   'use strict';
   const U = V3.util, H = V3.hud, I = V3.cabinInventory, R = () => V3.inventoryRules;
@@ -14,7 +7,10 @@
   const W = TRAY0.w / 100, D = TRAY0.d / 100, RIM = 0.04, LEG = 0.3, SAND = LEG + 0.045, TOP = SAND + 0.022;   // 米：内框、木框宽、腿高、沙面高、框顶高
   const SAVE_MS = 500, DROP = 0.35;                                                         // 存档防抖；新贝壳一枚枚落下的间隔（秒）
   const inv = () => (I && I.data ? I.data.inventory : null);
-  const trayItems = () => (inv() ? inv().tray.items : []);
+  const spec = surface => surface === 'sill' ? R().SILL : R().TRAY;
+  const title = surface => surface === 'sill' ? '阁楼窗台' : '沙盘展示盒';
+  const trayItems = (surface = 'tray') => inv()?.[surface]?.items || [];
+  const sillSpot = () => V3.shellDecor?.slots().find(s => s.id === 'loft-window');
   const toast = (text, color = '#6fc3f5') => { if (H && H.toast) H.toast(text, { color, ms: 2800 }); };
 
   // ---- 每一枚：uid → { kind, item }（收藏里找） ----
@@ -66,8 +62,32 @@
     g.add(f, s);
     return g;
   }
+  let ledge = null;
+  function sillModel() {
+    if (!ledge) {
+      const w = R().SILL.w / 100, d = R().SILL.d / 100;
+      const wood = V3.vox.material({ roughness: .8 });
+      // 浅木板上的细嵌条与朝向屋内的金色小扣，标出可摆放的范围。
+      const geo = V3.shellKit.sculpt(({ add }) => {
+        const box = (x,y,z,a,b,c,col) => add(new THREE.BoxGeometry(a,b,c).translate(x,y,z),col);
+        box(0,-.011,0,w,.022,d,0xe9c498);
+        for (const sign of [-1,1]) {
+          box(sign*(w/2+.008),-.008,0,.016,.026,d+.024,0x9b623c);
+          box(0,-.008,sign*(d/2+.006),w,.026,.012,0xb17b4c);
+          box(0,.0003,sign*(d/2-.011),w-.02,.0006,.003,0xd2a26f);
+        }
+        box(0,-.003,d/2+.012,.046,.014,.004,0xf2c26c);
+      });
+      geo.userData.shared = wood.userData.shared = true;
+      ledge = new THREE.Mesh(geo, [wood]); ledge.receiveShadow = true;
+    }
+    const g = new THREE.Group(); g.name = 'sill-board'; g.add(ledge.clone()); return g;
+  }
+  const board = surface => surface === 'sill' ? sillModel() : trayModel();
+  const baseY = surface => surface === 'sill' ? 0 : SAND;
   // 一枚贝壳按真实尺寸摆在沙面上（厘米 → 米）。flip：翻过来，底朝上
-  function shellObj(t, own) {
+  function shellObj(t, own, surface) {
+    if (!own) return null;
     const k = V3.game.kind(own.kind); if (!k) return null;
     const o = V3.shells.build(own.kind, { tag: false, pat: own.item.pat, anchor: 'tray:' + t.uid });
     const s = (own.item.size / 1000) / k.size;
@@ -75,14 +95,14 @@
     o.scale.setScalar(s);
     if (t.flip) { o.rotation.x = Math.PI; o.position.y = h; }
     const holder = new THREE.Group(); holder.name = 'tray-shell:' + t.uid; holder.add(o);
-    holder.position.set(t.x / 100, SAND - 0.003, t.z / 100); holder.rotation.y = t.ry;
+    holder.position.set(t.x / 100, surface === 'sill' ? .001 : SAND - .003, t.z / 100); holder.rotation.y = t.ry;
     holder.userData.uid = t.uid; holder.userData.h = h;
     o.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
     return holder;
   }
-  function contents(items, own = owners()) {
+  function contents(items, own = owners(), surface) {
     const g = new THREE.Group(); g.name = 'sand-tray:shells';
-    for (const t of items) { const o = own.get(t.uid) && shellObj(t, own.get(t.uid)); if (o) g.add(o); }
+    for (const t of items) { const o = own.get(t.uid) && shellObj(t, own.get(t.uid), surface); if (o) g.add(o); }
     return g;
   }
 
@@ -169,26 +189,55 @@
   // ---- 截图：俯视（或斜看），沙盘 + 贝壳 ----
   function snapshot(o = {}) {
     const S = V3.shellIcons; if (!S || !S.shot || !V3.R || !V3.R.renderer) return null;
-    const items = o.items || trayItems(), own = owners();
-    return S.shot(() => { const g = trayModel(); g.add(contents(items, own)); return g; },
-      { size: o.size || 512, view: o.view === 'angle' ? { az: 0, el: 0.75 } : { az: 0, el: 1.45 }, type: o.type || 'image/jpeg', bg: o.bg || '#cfe3f2' });
+    const { surface = 'tray', labeled = false } = o;
+    const items = o.items || trayItems(surface), own = owners(), labels = [];
+    const shells = contents(items, own, surface);
+    const g = board(surface); g.add(shells);
+    return S.shot(() => g, {
+      size: o.size || (labeled ? 1024 : 512), view: { az: 0, el: o.view === 'angle' ? .75 : 1.45 },
+      type: o.type || 'image/jpeg', bg: o.bg || '#e3eee9',
+      project: labeled && (cam => {
+        for (const shell of shells.children) {
+          const k = own.get(shell.userData.uid).kind;
+          const anchor = V3.photoLabels.project(shell, cam, V3.game.kind(k)?.name || k);
+          if (anchor) labels.push(anchor);
+        }
+      }),
+      compose: labeled && (canvas => V3.photoLabels.compose(canvas, labels, { crop: surface === 'sill' ? .48 : .78 })),
+    });
   }
 
-  // ---- 存档 ----
-  let saving = null;
-  // commit(items, by, via) → Promise<r>：整盘替换（base = 现在的 rev；别处刚改过 → tray_changed）
-  async function commit(items, by = 'player', via) {
-    const x = inv(); if (!x) return { ok: false, error: I.error || '小屋存档还在加载' };
-    const op = { op: 'tray_set', id: I.id('tray'), base: x.tray.rev, items: items.map((t) => ({ uid: t.uid, x: t.x, z: t.z, ry: t.ry, ...(t.flip ? { flip: true } : {}) })), by };
+  // 传入编辑开始时的版本，防止旧草稿覆盖另一方已保存的摆放。
+  async function commit(items, by = 'player', via, surface = 'tray', base = inv()?.[surface]?.rev) {
+    if (!inv()?.[surface]) return { ok: false, error: I.error || '请升级小屋服务并重新加载存档' };
+    const op = { op: surface + '_set', id: I.id(surface), base, items: items.map((t) => ({ uid: t.uid, x: t.x, z: t.z, ry: t.ry, ...(t.flip ? { flip: true } : {}) })), by };
     if (via) op.via = String(via).slice(0, 128);
-    return I.perform(op);
+    const result = await I.perform(op);
+    if (result.ok) V3.shellControls?.hold?.(surface);
+    return result;
   }
 
   // ---- 编辑器 ----
   let E = null;
   const round1 = (v) => Math.round(v * 10) / 10, round3 = (v) => Math.round(v * 1000) / 1000;
-  const clampX = (x) => U.clamp(x, -R().TRAY.w / 2 + 1, R().TRAY.w / 2 - 1), clampZ = (z) => U.clamp(z, -R().TRAY.d / 2 + 1, R().TRAY.d / 2 - 1);
-  function buildEditor() {
+  function bound(surface, x, z, item) {
+    const margin = surface === 'sill' ? Math.max(1, Math.ceil(item.size / 2) / 10) : 1;
+    return R().clampDisplay(spec(surface), x, z, margin);
+  }
+  // 轻点一枚，优先选不压住其它贝壳且远离边框的位置。拖动仍允许自由叠放。
+  function vacant(surface, items, item, own = owners()) {
+    const { w, d } = spec(surface);
+    let best, score = -Infinity;
+    for (let x = -w/2; x <= w/2; x += 2) for (let z = -d/2; z <= d/2; z += 2) {
+      let gap = Math.min(w/2-Math.abs(x), d/2-Math.abs(z));
+      for (const t of items) gap = Math.min(gap, Math.hypot(x-t.x,z-t.z) - (own.get(t.uid)?.item.size || 0)/20);
+      const rank = gap - .04*Math.hypot(x,z);
+      if (rank > score) { score = rank; best = { x, z }; }
+    }
+    return bound(surface, best.x, best.z, item);
+  }
+  function buildEditor(surface) {
+    const name = title(surface), y = baseY(surface);
     const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
     const M = V3.R && V3.R.renderer;
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -201,23 +250,25 @@
     const key = new THREE.DirectionalLight(0xffffff, 1.5); key.position.set(0.5, 1.6, 0.9); key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024); Object.assign(key.shadow.camera, { left: -0.5, right: 0.5, top: 0.5, bottom: -0.5, near: 0.1, far: 4 });
     scene.add(key);
-    const tray = trayModel(); scene.add(tray);
+    const tray = board(surface); scene.add(tray);
     const cam = new THREE.PerspectiveCamera(30, 1.5, 0.05, 10);
-    cam.position.set(0, SAND + 0.98 * W / 0.6, 0.44 * W / 0.6); cam.lookAt(0, SAND, 0.03 * W / 0.6);
-    const cv = r.domElement; cv.className = 'tray-cv';
+    const cv = r.domElement; cv.tabIndex = 0; cv.className = 'tray-cv';
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xf6c443, transparent: true, opacity: 0.9, depthWrite: false }));
     ring.visible = false; ring.renderOrder = 3; scene.add(ring);
-    const count = U.el('span', { class: 'tray-count' }), sel = U.el('div', { class: 'tray-sel' }), strip = U.el('div', { class: 'tray-strip' });
+    const count = U.el('span', { class: 'tray-count' }), sel = U.el('div', { class: 'tray-sel' }), strip = U.el('div', { class: 'tray-strip chime-drawer' });
     const status = U.el('span', { class: 'tray-status', role: 'status' });
     const btn = (text, fn, title) => U.el('button', { type: 'button', class: 'tray-btn', title: title || text, onclick: fn }, text);
-    const card = U.el('div', { class: 'hud-card tray', role: 'dialog', 'aria-label': '沙盘展示盒' },
+    const share = btn(V3.characterText('让小鲸鱼也看一眼'), sharePhoto, '把标好名字的摆放图给她看，并分享到 QQ 私聊');
+    share.classList.add('tray-share','on');
+    const reply = U.el('div', { class: 'tray-reply', role:'status' });
+    const card = U.el('div', { class: 'hud-card tray' + (surface === 'sill' ? ' tray-sill' : ''), role: 'dialog', 'aria-label': name },
       U.el('div', { class: 'hud-card-head' },
-        U.el('span', { class: 'hud-card-title' }, '沙盘展示盒'), count, status,
-        U.el('span', { class: 'tray-head-btns' }, btn('拍照', photo, '把现在的沙盘存成一张图'), btn('清空', clearAll, '把沙盘里的贝壳都收回柜子')),
+        U.el('span', { class: 'hud-card-title' }, name), count, status,
+        U.el('span', { class: 'tray-head-btns' }, share, btn('拍照', photo, '保存不带标注的照片'), btn('清空', clearAll, '把这里的贝壳收回柜子')),
         U.el('button', { class: 'hud-x', type: 'button', title: '关闭', 'aria-label': '关闭', onclick: () => T.close() }, '✕')),
-      U.el('div', { class: 'tray-main' }, U.el('div', { class: 'tray-stage' }, cv, sel), strip));
-    E = { r, scene, tray, cam, cv, ring, card, count, sel, strip, status, drawDue: U.framePacer(), items: [], rev: -1, dirty: false, saveT: 0, shells: null, own: new Map(),
-      selUid: null, drag: null, ghost: null, raf: 0, ray: new THREE.Raycaster(), ndc: new THREE.Vector2(), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -SAND) };
+      U.el('div', { class: 'tray-main' }, U.el('div', { class: 'tray-stage' }, cv), sel, reply, strip));
+    E = { surface, share, reply, r, scene, tray, cam, cv, ring, card, count, sel, strip, status, drawDue: U.framePacer(), items: [], rev: -1, dirty: false, saveT: 0, shells: null, own: new Map(),
+      selUid: null, drag: null, ghost: null, raf: 0, ray: new THREE.Raycaster(), ndc: new THREE.Vector2(), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -y) };
     cv.addEventListener('pointerdown', onDown);
     cv.addEventListener('wheel', (e) => { if (!E.selUid) return; e.preventDefault(); turn(e.deltaY > 0 ? 15 : -15); }, { passive: false });
     card.addEventListener('keydown', (e) => {
@@ -227,9 +278,9 @@
     });
   }
   function load() {   // 从存档读进编辑器（没有没存的改动时才读，免得冲掉）
-    const x = inv(); if (!x || E.dirty) return;
-    if (x.tray.rev === E.rev && E.items.length === x.tray.items.length) return;
-    E.rev = x.tray.rev; E.items = x.tray.items.map((t) => ({ ...t }));
+    const data = inv()?.[E.surface]; if (!data || E.dirty || E.drag || E.ghost) return;
+    if (data.rev === E.rev && E.items.length === data.items.length) return;
+    E.rev = data.rev; E.items = data.items.map((t) => ({ ...t }));
     if (E.selUid && !E.items.some((t) => t.uid === E.selUid)) E.selUid = null;
     redraw();
   }
@@ -237,76 +288,147 @@
     if (!E) return;
     E.own = owners();
     if (E.shells) E.shells.removeFromParent();
-    E.shells = contents(E.items, E.own); E.tray.add(E.shells);
-    E.count.textContent = `${E.items.length} / ${R().TRAY.max}`;
+    E.shells = contents(E.items, E.own, E.surface); E.tray.add(E.shells);
+    E.count.textContent = `${E.items.length} / ${spec(E.surface).max}`;
     fillSel(); fillStrip();
   }
   function fillSel() {
     const t = E.items.find((x) => x.uid === E.selUid), own = t && E.own.get(t.uid);
-    E.sel.textContent = ''; E.sel.hidden = !t;
+    E.sel.textContent = ''; if (!t) E.sel.textContent = '轻点下方贝壳放上来，拖动调整位置，选中后可旋转或翻面。';
     const holder = t && E.shells.children.find((c) => c.userData.uid === t.uid);
     E.ring.visible = !!holder;
-    if (!t || !own) return;
+    if (!t || !own || !holder) return;
     const k = V3.game.kind(own.kind), b = new THREE.Box3().setFromObject(holder), r = Math.max(b.max.x - b.min.x, b.max.z - b.min.z) / 2 + 0.008;
-    E.ring.scale.setScalar(r); E.ring.position.set(holder.position.x, SAND + 0.002, holder.position.z);
+    E.ring.scale.setScalar(r); E.ring.position.set(holder.position.x, baseY(E.surface) + 0.002, holder.position.z);
     const b2 = (text, fn, title) => U.el('button', { type: 'button', class: 'tray-btn sm', title, onclick: fn }, text);
     E.sel.append(U.el('span', { class: 'tray-sel-name' }, (k ? k.name : own.kind) + ' · ' + own.item.size.toFixed(1) + ' mm'),
       b2('⟲', () => turn(-15), '向左转 15°（Q）'), b2('⟳', () => turn(15), '向右转 15°（E / 滚轮）'),
       b2(t.flip ? '翻回来' : '翻面', () => { t.flip = !t.flip; changed(); }, '底朝上 / 正面朝上'), b2('拿走', () => remove(t.uid), '收回柜子（Delete）'));
   }
-  // 下面一排：能摆的贝壳（没摆着、没在沙盘里），按种类分组；大的在前
   function fillStrip() {
-    const used = new Set(E.items.map((t) => t.uid)), x = inv(), placed = R().usedUids(x, 'tray');
-    E.strip.textContent = '';
-    let any = false;
+    const available = freeItems(E.items, E.surface), groups = [];
     for (const k of V3.game.kinds()) {
-      const f = x && x.found[k.id]; if (!f) continue;
-      const free = f.items.filter((it) => !used.has(it.uid) && !placed.has(it.uid)).sort((a, b) => b.size - a.size);
-      if (!free.length) continue;
-      any = true;
-      const grp = U.el('div', { class: 'tray-grp' }, U.el('span', { class: 'tray-grp-name' }, k.name));
-      for (const it of free) {
-        let src = null;
-        try { src = V3.shellIcons.get(k.id, { size: H.iconPx(40), pat: it.pat }); } catch (e) { src = null; }
-        const el = U.el('button', { type: 'button', class: 'tray-pick', title: `${k.name} ${it.size.toFixed(1)} mm（拖到沙子上）` },
-          src ? U.el('img', { src, alt: '', draggable: 'false' }) : U.el('i', { class: 'tray-dot' }), U.el('span', null, Math.round(it.size)));
-        el.addEventListener('pointerdown', (e) => fromStrip(e, el, k.id, it));
-        grp.append(el);
-      }
-      E.strip.append(grp);
+      const items = available.get(k.id);
+      if (items) groups.push({ k, items: items.sort((a, b) => b.size - a.size) });
     }
-    if (!any) E.strip.append(U.el('div', { class: 'tray-empty' }, E.items.length ? '能摆的贝壳都在沙盘里了。' : '还没有能摆的贝壳：去沙滩捡一些，或者把摆在外面的收回柜子。'));
+    V3.shellPicker(E.strip, groups, {
+      noun: '贝壳', pickClass: 'tray-pick',
+      empty: E.items.length ? '暂时没有别的空闲贝壳了。' : '还没有能摆的贝壳，去沙滩捡一些，或者把摆在外面的收回柜子。',
+      onDrag: (ev, k, it) => fromStrip(ev, ev.currentTarget, k.id, it),
+      onPick: it => {
+        if (!canAdd()) return;
+        put(newShell(it), vacant(E.surface, E.items, it, E.own));
+        E.cv.focus({ preventScroll: true });
+      },
+    });
   }
   function changed() {
     E.dirty = true; redraw();
-    clearTimeout(E.saveT); E.saveT = setTimeout(save, SAVE_MS);
-    E.status.textContent = '…';
+    clearTimeout(E.saveT); E.saveT = setTimeout(() => save(E), SAVE_MS);
+    E.status.textContent = '待保存';
   }
-  async function save() {
-    if (!E || !E.dirty || saving) { if (E && E.dirty) E.saveT = setTimeout(save, SAVE_MS); return; }
-    const items = E.items.map((t) => ({ ...t }));
-    saving = commit(items, 'player');
-    const r = await saving; saving = null;
-    if (!E) return;
-    if (!r.ok) {
-      E.status.textContent = '';
-      toast(r.code === 'tray_changed' ? V3.characterText('展示盒刚被改过（可能是小鲸鱼摆的），已换成最新的样子。') : r.error, '#f5aa73');
-      E.dirty = false; E.rev = -1; load();
-      return;
+  // Even if this card closes, finish the last edit after the previous write.
+  async function save(e) {
+    if (!e || !e.dirty) return true;
+    if (e.saving) return e.saving;
+    clearTimeout(e.saveT);
+    e.saving = (async () => {
+      while (e.dirty) {
+        const items = e.items.map(t => ({ ...t }));
+        const r = await commit(items, 'player', undefined, e.surface, e.rev);
+        if (!r.ok) {
+          e.status.textContent = '';
+          toast(r.code === e.surface + '_changed' ? '摆放刚有变化，请查看最新布置后再试。' : r.error, '#f5aa73');
+          e.dirty = false; e.rev = -1;
+          if (E === e) load();
+          return false;
+        }
+        e.rev = r.inventory[e.surface].rev;
+        e.dirty = sig(items) !== sig(e.items);
+      }
+      e.status.textContent = '已保存';
+      return true;
+    })().finally(() => { e.saving = null; });
+    return e.saving;
+  }
+  async function sharePhoto() {
+    const e = E, bridge = window.__cabinBridge?.api;
+    e.share.disabled = true; e.share.textContent = '她正在看…'; e.reply.textContent = '';
+    try {
+      if (!bridge?.shareShellPhoto) throw Error('请在连接小鲸鱼助手的本机小屋里分享。');
+      if (!await save(e) || e !== E) return;
+      const image = snapshot({ surface:e.surface, items:e.items, labeled:true });
+      if (!image) throw Error('这次没能拍清楚，请再试一次。');
+      const result = await bridge.shareShellPhoto(image, e.surface);
+      if (!result?.ok || !result.reply) throw Error('还没有收到她的回复。');
+      e.reply.textContent = result.reply;
+      if (result.qqSent) toast('摆放图和她的回复已发到 QQ 私聊。');
+    } catch (err) {
+      e.reply.textContent = [err.reply, err.message].filter(Boolean).join('\n');
+      if (e !== E) toast(err.message, '#f5aa73');
+    } finally {
+      e.share.disabled = false; e.share.textContent = '再给她看一眼';
     }
-    if (JSON.stringify(items) === JSON.stringify(E.items)) { E.dirty = false; E.rev = r.inventory.tray.rev; E.status.textContent = '已保存'; }
   }
-  function turn(deg) { const t = E.items.find((x) => x.uid === E.selUid); if (!t) return; t.ry = round3(t.ry + deg * Math.PI / 180); changed(); }
+  // 独立离线页没有助手。连接本机服务的页面只有明确获准才可自动布置。
+  async function autoAllowed() {
+    const api = window.__cabinBridge?.api;
+    if (!api?.shellAutoAllowed) return !I.remote;
+    try { return await api.shellAutoAllowed() === true; } catch { return false; }
+  }
+
+  // 按实例配对，同种贝壳也不会混淆。图片展示最终状态，文字只描述净变化。
+  function compareShells(before, after, own = owners()) {
+    const previous = new Map(before.map(t => [t.uid, t]));
+    const added = [], adjusted = [], removed = [];
+    const position = t => [t.x, t.z, deg(t.ry) % 360, !!t.flip];
+    const name = t => V3.game.kind(own.get(t.uid)?.kind)?.name || '贝壳';
+    for (const t of after) {
+      const old = previous.get(t.uid);
+      if (!old) added.push([name(t), position(t)]);
+      else if (sig([old]) !== sig([t])) adjusted.push([name(t), position(old), position(t)]);
+      previous.delete(t.uid);
+    }
+    for (const t of previous.values()) removed.push([name(t), position(t)]);
+    return { before: before.length, after: after.length, unchanged: after.length - added.length - adjusted.length, added, adjusted, removed };
+  }
+
+  // 8 秒内连续摆放用第一次保存前的布局作基线。玩家改过、版本跳变或撤回时丢弃旧分享。
+  const shareTimers = new Map();
+  function offerPhoto(surface, before) {
+    const api = window.__cabinBridge?.api;
+    if (!api?.shareShellPhoto) return;
+    const prior = shareTimers.get(surface);
+    clearTimeout(prior?.timer);
+    shareTimers.delete(surface);
+    const rev = inv()[surface].rev, items = trayItems(surface);
+    const baseline = prior && prior.rev + 1 === rev && prior.signature === sig(before) ? prior.baseline : before;
+    const comparison = compareShells(baseline, items);
+    if (!items.length || comparison.unchanged === items.length && baseline.length === items.length) return;
+    const pending = { rev, baseline, signature: sig(items) };
+    shareTimers.set(surface, pending);
+    pending.timer = setTimeout(async () => {
+      try {
+        if (!await autoAllowed() || shareTimers.get(surface) !== pending || inv()?.[surface]?.rev !== rev ||
+            sig(trayItems(surface)) !== pending.signature || (E?.surface === surface && (E.dirty || E.drag || E.ghost))) return;
+        shareTimers.delete(surface);
+        const image = snapshot({ surface, labeled:true });
+        if (image) await api.shareShellPhoto(image, surface, 'girl', comparison);
+      } catch (error) { toast(error.message || '她的摆放图暂时没能送到。', '#f5aa73'); }
+      finally { if (shareTimers.get(surface) === pending) shareTimers.delete(surface); }
+    }, 8000);
+  }
+  function turn(deg) { const t = E.items.find((x) => x.uid === E.selUid); if (!t) return; t.ry = round3(t.ry - deg * Math.PI / 180); changed(); }
   function remove(uid) { E.items = E.items.filter((t) => t.uid !== uid); if (E.selUid === uid) E.selUid = null; changed(); }
   function clearAll() {
     if (!E.items.length) return;
-    if (!(E.clearT > performance.now())) { E.clearT = performance.now() + 3000; toast('再点一次「清空」，把沙盘里的贝壳都收回柜子。'); return; }
+    if (!(E.clearT > performance.now())) { E.clearT = performance.now() + 3000; toast('再点一次「清空」，把这里的贝壳都收回柜子。'); return; }
     E.items = []; E.selUid = null; changed();
   }
   function photo() {
-    const url = snapshot({ size: 1024, items: E.items, type: 'image/png' });
+    const url = snapshot({ size: 1024, surface: E.surface, items: E.items, type: 'image/png' });
     if (!url) return;
-    const a = U.el('a', { href: url, download: '沙盘展示盒-' + new Date().toISOString().slice(0, 10) + '.png' });
+    const a = U.el('a', { href: url, download: title(E.surface) + '-' + new Date().toISOString().slice(0, 10) + '.png' });
     a.click();
     toast('拍好了，图片已经保存。');
   }
@@ -317,8 +439,8 @@
     E.ray.setFromCamera(E.ndc, E.cam);
     const p = E.ray.ray.intersectPlane(E.plane, new THREE.Vector3());
     if (!p) return null;
-    const x = p.x * 100, z = p.z * 100, T2 = R().TRAY;
-    return Math.abs(x) <= T2.w / 2 && Math.abs(z) <= T2.d / 2 ? { x: round1(clampX(x)), z: round1(clampZ(z)) } : null;
+    const x = p.x * 100, z = p.z * 100, T2 = spec(E.surface);
+    return Math.abs(x) <= T2.w / 2 && Math.abs(z) <= T2.d / 2 ? { x, z } : null;
   }
   function shellAt(cx, cy) {
     const rc = E.cv.getBoundingClientRect();
@@ -330,6 +452,7 @@
   }
   function onDown(e) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    E.cv.focus({preventScroll:true});
     const uid = shellAt(e.clientX, e.clientY);
     E.selUid = uid; fillSel();
     if (!uid) return;
@@ -340,7 +463,7 @@
     const move = (ev) => {
       const d = E && E.drag; if (!d || ev.pointerId !== d.id) return;
       const q = sandAt(ev.clientX, ev.clientY); if (!q) return;
-      d.t.x = round1(clampX(q.x + d.dx)); d.t.z = round1(clampZ(q.z + d.dz)); d.moved = true;
+      Object.assign(d.t, bound(E.surface, q.x+d.dx, q.z+d.dz, E.own.get(d.t.uid).item)); d.moved = true;
       const h = E.shells.children.find((c) => c.userData.uid === d.t.uid);
       if (h) { h.position.x = d.t.x / 100; h.position.z = d.t.z / 100; E.ring.position.x = h.position.x; E.ring.position.z = h.position.z; }
     };
@@ -348,38 +471,49 @@
       const d = E && E.drag; if (!d || ev.pointerId !== d.id) return;
       E.cv.removeEventListener('pointermove', move); E.cv.removeEventListener('pointerup', up); E.cv.removeEventListener('pointercancel', up);
       E.drag = null;
-      if (d.moved) changed();
+      if (d.moved) changed(); else load();
     };
     E.cv.addEventListener('pointermove', move); E.cv.addEventListener('pointerup', up); E.cv.addEventListener('pointercancel', up);
   }
-  // 从下面一排拖一枚出来：指针在沙盘上时预览跟着走，松手放下
+  function canAdd() {
+    if (E.ghost || E.drag) return false;
+    if (E.items.length < spec(E.surface).max) return true;
+    toast(`${title(E.surface)}最多摆 ${spec(E.surface).max} 枚。`);
+    return false;
+  }
+  const newShell = it => ({ uid: it.uid, x: 0, z: 0, ry: round3((Math.random() - 0.5) * 1.2) });
+  function put(t, point) {
+    E.items.push({ ...t, ...point });
+    E.selUid = t.uid;
+    changed();
+  }
+  // 从下面一排拖一枚出来，指针在展示面上时预览跟着走，松手放下。
   function fromStrip(e, el, kind, it) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    e.preventDefault();
-    if (E.items.length >= R().TRAY.max) { toast(`沙盘里最多摆 ${R().TRAY.max} 枚。`); return; }
+    e.preventDefault(); E.cv.focus({preventScroll:true});
+    if (!canAdd()) return;
     try { el.setPointerCapture(e.pointerId); } catch (_) { /* 没关系 */ }
-    const t = { uid: it.uid, x: 0, z: 0, ry: round3((Math.random() - 0.5) * 1.2) };
-    const ghost = shellObj(t, { kind, item: it }); ghost.visible = false; E.tray.add(ghost);
+    const t = newShell(it);
+    const editor = E, ghost = E.ghost = shellObj(t, { kind, item: it }, E.surface); ghost.visible = false; E.tray.add(ghost);
     const d = { id: e.pointerId, x0: e.clientX, y0: e.clientY, at: null };
     const move = (ev) => {
       if (ev.pointerId !== d.id) return;
-      d.at = sandAt(ev.clientX, ev.clientY);
+      if (editor !== E) return;
+      const p = sandAt(ev.clientX, ev.clientY);
+      d.at = p && bound(E.surface, p.x, p.z, it);
       ghost.visible = !!d.at;
       if (d.at) { ghost.position.x = d.at.x / 100; ghost.position.z = d.at.z / 100; }
     };
     const up = (ev) => {
       if (ev.pointerId !== d.id) return;
       el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
-      ghost.removeFromParent();
+      ghost.removeFromParent(); if (editor !== E) return;
+      E.ghost = null;
       if (ev.type === 'pointerup' && Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) < 6) {
-        // 只是点了一下：放在沙盘中间附近空一点的地方
-        const n = E.items.length;
-        d.at = { x: round1(clampX(((n * 7.3) % 40) - 20)), z: round1(clampZ(((n * 5.1) % 24) - 12)) };
+        d.at = vacant(E.surface, E.items, it, E.own);
       }
-      if (ev.type !== 'pointerup' || !d.at) return;
-      E.items.push({ ...t, x: d.at.x, z: d.at.z });
-      E.selUid = t.uid;
-      changed();
+      if (ev.type !== 'pointerup' || !d.at) { load(); return; }
+      put(t, d.at);
     };
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
   }
@@ -387,19 +521,18 @@
     if (!E) return;
     E.raf = requestAnimationFrame(frame);
     if (!E.drawDue(now)) return;
-    const box = E.cv.parentElement.getBoundingClientRect(), w = Math.max(200, Math.round(box.width)), h = Math.max(150, Math.round(box.height));
+    const box = E.cv.parentElement.getBoundingClientRect(), w = Math.max(1, Math.round(box.width)), h = Math.max(1, Math.round(box.height));
     if (E.cv.width !== Math.round(w * E.r.getPixelRatio()) || E.cv.height !== Math.round(h * E.r.getPixelRatio())) {
       E.r.setSize(w, h, false); E.cam.aspect = w / h;
-      // 整个沙盘都在画面里：窄屏时退远一点
-      const k = Math.max(1, 1.5 / E.cam.aspect);
-      const s = k * W / 0.6;
-      E.cam.position.set(0, SAND + 0.98 * s, 0.44 * s); E.cam.lookAt(0, SAND, 0.03 * s); E.cam.updateProjectionMatrix();
+      const area = spec(E.surface), y = baseY(E.surface);
+      const s = Math.max((area.d/100+.14)*1.8, (area.w/100+.18)*1.95/E.cam.aspect);
+      E.cam.position.set(0, y + .94*s, .36*s); E.cam.lookAt(0, y, .018); E.cam.updateProjectionMatrix();
     }
     E.r.render(E.scene, E.cam);
   }
   function closeEditor() {
     if (!E) return;
-    if (E.dirty) { clearTimeout(E.saveT); const items = E.items.map((t) => ({ ...t })); void commit(items, 'player').then((r) => { if (!r.ok) toast(r.error, '#f5aa73'); }); }
+    clearTimeout(E.saveT); void save(E);
     cancelAnimationFrame(E.raf);
     E.ring.geometry.dispose(); E.ring.material.dispose();
     E.r.dispose(); E.r.forceContextLoss();
@@ -416,9 +549,10 @@
     q = q.trim();
     return V3.game.kinds().find((k) => k.id === q || k.name === q) || V3.game.kinds().find((k) => k.name.includes(q) || q.includes(k.name)) || null;
   }
-  function freeItems(items) {
-    const x = inv(), inTray = new Set(items.map((t) => t.uid)), placed = x ? R().usedUids(x, 'tray') : new Set(), out = new Map();
+  function freeItems(items, surface = 'tray') {
+    const x = inv(), inTray = new Set(items.map((t) => t.uid)), placed = x ? R().usedUids(x, surface) : new Set(), out = new Map();
     for (const [kind, f] of Object.entries(x ? x.found : {})) {
+      if (surface === 'sill' && !R().decoratable(V3.game.kind(kind))) continue;
       const list = f.items.filter((it) => !inTray.has(it.uid) && !placed.has(it.uid));
       if (list.length) out.set(kind, list);
     }
@@ -429,13 +563,13 @@
     const by = prefer === 'small' ? (a, b) => a.size - b.size : prefer === 'rare' ? (a, b) => rare(b) - rare(a) || b.size - a.size : (a, b) => b.size - a.size;
     return list.slice().sort(by)[0] || null;
   }
-  function applyOps(start, ops) {
+  function applyOps(start, ops, surface = 'tray') {
     let items = start.map((t) => ({ ...t }));
-    const results = [], T2 = R().TRAY, num = (v) => typeof v === 'number' && Number.isFinite(v);
+    const results = [], own = owners(), T2 = spec(surface), num = (v) => typeof v === 'number' && Number.isFinite(v);
     const place = (t, o) => {
-      let clamped = false;
-      if (num(o.x)) { const v = clampX(o.x); clamped = clamped || v !== o.x; t.x = round1(v); }
-      if (num(o.z)) { const v = clampZ(o.z); clamped = clamped || v !== o.z; t.z = round1(v); }
+      const x = num(o.x) ? o.x : t.x, z = num(o.z) ? o.z : t.z;
+      Object.assign(t, bound(surface, x, z, own.get(t.uid).item));
+      const clamped = t.x !== round1(x) || t.z !== round1(z);
       if (num(o.ry)) t.ry = rad(o.ry);
       if (typeof o.flip === 'boolean') { if (o.flip) t.flip = true; else delete t.flip; }
       return clamped;
@@ -454,7 +588,7 @@
       if (o.op !== 'place') { r.error = 'bad_op'; return; }
       if (!num(o.x) || !num(o.z)) { r.error = 'need_x_z'; return; }
       if (items.length >= T2.max) { r.error = 'tray_full'; return; }
-      const free = freeItems(items);
+      const free = freeItems(items, surface);
       let it = null, kind = null;
       if (o.uid) {
         for (const [k, list] of free) { const f = list.find((x) => x.uid === o.uid); if (f) { it = f; kind = k; } }
@@ -473,8 +607,8 @@
     return { items, results };
   }
   // 俯视草图：每格 3 × 3 cm（90 × 60 的沙盘 = 30 × 20 格），每种贝壳一个字母，按尺寸占格子；上 = 靠墙（后）、下 = 朝外（前）
-  function sketch(items, own) {
-    const T2 = R().TRAY, C = 3, cols = Math.round(T2.w / C), rows = Math.round(T2.d / C), g = Array.from({ length: rows }, () => Array(cols).fill('.'));
+  function sketch(items, own, surface = 'tray') {
+    const T2 = spec(surface), C = 3, cols = Math.round(T2.w / C), rows = Math.round(T2.d / C), g = Array.from({ length: rows }, () => Array(cols).fill('.'));
     const sym = new Map();
     for (const t of items) {
       const o = own.get(t.uid); if (!o) continue;
@@ -488,15 +622,15 @@
     const legend = [...sym].map(([k, s]) => s + '=' + ((V3.game.kind(k) || {}).name || k)).join(' ');
     return ['+' + '-'.repeat(cols) + '+  ← 后（靠墙）', ...g.map((r) => '|' + r.join('') + '|'), '+' + '-'.repeat(cols) + '+  ← 前（朝外）', '图例：' + (legend || '（空）')].join('\n');
   }
-  const ERR = { bad_op: '看不懂这一步', not_in_tray: '沙盘里没有这一枚', need_x_z: '放的时候要给 x 和 z', tray_full: '沙盘满了（最多 80 枚）',
-    already_in_tray: '这一枚已经在沙盘里了，用 move', not_available: '这一枚现在不能用（不在收藏里或摆在别处）', unknown_kind: '不认识这种贝壳', none_free: '这一种没有空闲的了' };
-  function report(items, results, own) {
-    const T2 = R().TRAY, lines = [`沙盘展示盒：内框 ${T2.w} × ${T2.d} 厘米。坐标单位厘米，原点在正中间；x 从 -${T2.w / 2}（左）到 ${T2.w / 2}（右），z 从 -${T2.d / 2}（后，靠墙）到 ${T2.d / 2}（前，朝外）；朝向 ry 用角度。贝壳都是真实大小（尺寸是最长边，毫米）。`];
+  const ERR = { bad_op: '看不懂这一步', not_in_tray: '这里没有这一枚', need_x_z: '放的时候要给 x 和 z', tray_full: '这里已经摆满了',
+    already_in_tray: '这一枚已经摆在这里了，用 move', not_available: '这一枚现在不能用（不在收藏里或摆在别处）', unknown_kind: '不认识这种贝壳', none_free: '这一种没有空闲的了' };
+  function report(items, results, own, surface) {
+    const T2 = spec(surface), lines = [`${title(surface)}：内框 ${T2.w} × ${T2.d} 厘米。坐标单位厘米，原点在正中间；x 从 -${T2.w / 2}（左）到 ${T2.w / 2}（右），z 从 -${T2.d / 2}（后，靠墙）到 ${T2.d / 2}（前，朝外）；朝向 ry 用角度。贝壳都是真实大小（尺寸是最长边，毫米）。`];
     if (results) {
       lines.push('', '这次的操作：');
       for (const r of results) {
         const o = r.uid && own.get(r.uid), name = o ? (V3.game.kind(o.kind) || {}).name : r.kind ? (V3.game.kind(r.kind) || {}).name : '';
-        lines.push(`  ${r.i + 1}. ${r.op || '?'} ${r.ok ? '成功' : '失败：' + (ERR[r.error] || r.error)}${name ? ' ' + name : ''}${r.uid ? '（' + r.uid + '）' : ''}${r.clamped ? '（超出边界，已挪回沙盘里）' : ''}`);
+        lines.push(`  ${r.i + 1}. ${r.op || '?'} ${r.ok ? '成功' : '失败：' + (ERR[r.error] || r.error)}${name ? ' ' + name : ''}${r.uid ? '（' + r.uid + '）' : ''}${r.clamped ? '（超出边界，已挪回范围内）' : ''}`);
       }
     }
     lines.push('', `现在摆着 ${items.length} / ${T2.max} 枚：`);
@@ -505,8 +639,8 @@
       const k = V3.game.kind(o.kind), pat = R().pattern(o.item.pat), c = R().crown(k, o.item.size);
       lines.push(`  - ${t.uid}：${k ? k.name : o.kind} ${o.item.size.toFixed(1)}mm ${pat.name}${c ? (c === 'big' ? ' 大金冠' : ' 小金冠') : ''} 在 (${t.x}, ${t.z}) 朝向 ${deg(t.ry)}°${t.flip ? ' 翻面' : ''}`);
     }
-    lines.push('', '俯视草图（每格 3 厘米）：', sketch(items, own));
-    const free = freeItems(items);
+    lines.push('', '俯视草图（每格 3 厘米）：', sketch(items, own, surface));
+    const free = freeItems(items, surface);
     lines.push('', '还能用的贝壳（place 时给 kind 就行，会挑一枚；prefer: big / small / rare）：');
     if (!free.size) lines.push('  （没有了）');
     for (const [kind, list] of free) {
@@ -515,92 +649,116 @@
     }
     return lines.join('\n');
   }
-  function lookAt() {   // 她走到沙盘前，面朝沙盘待一会儿（不说话：对话里她自己会说）
-    const a = V3.actor, sp = spot();
-    if (!a || !sp || a.behavior || a.resting || a.held || !['idle', 'wander'].includes(a.state) || !a.goto) return;
+  function lookAt(surface) {   // 她走到沙盘前，面朝沙盘待一会儿（不说话：对话里她自己会说）
+    const a = V3.actor, sp = surface === 'sill' ? sillSpot() : spot();
+    if (!a || !sp || a.resting || a.held || !a.goto) return;
+    if (a.behavior?.kind !== 'reply_private' && (a.behavior || !['idle', 'wander'].includes(a.state))) return;
     void Promise.resolve(a.goto(sp.approach[0], sp.approach[2], sp.approach[1])).then((ok) => {
       if (ok && a.respond && !a.behavior) a.respond('', { seconds: 3, facePoint: sp.position });
     }).catch(() => {});
   }
-  async function runTool(args, ctx) {
+  async function runTool(args, ctx, surface) {
     if (!I || !I.ready) return { ok: false, error: 'inventory_unavailable', text: '小屋存档还没读好，等一会儿再试。' };
-    if (I.serverV1) return { ok: false, error: 'old_server', text: '小屋服务还是旧版存档，沙盘用不了（需要升级到 v2）。' };
+    if (I.serverV1 || surface === 'sill' && !I.canSill()) return { ok: false, error: 'old_server', text: '请升级小屋服务。' };
+    if (surface === 'sill' && V3.shellDecor && !sillSpot() && args.action === 'apply') return { ok:false, error:'no_sill', text:'阁楼窗台现在不能摆放。' };
+    if (E?.surface === surface && (E.dirty || E.drag || E.ghost)) return { ok:false, error:'editing', text:'玩家还在摆放，请稍后再看。' };
     const wantImage = args.image !== false;
     if (args.action !== 'apply') {
-      const items = trayItems(), own = owners();
-      return { ok: true, text: report(items, null, own), result: { items }, ...(wantImage ? { image: snapshot({ items }) || undefined } : {}) };
+      const items = trayItems(surface), own = owners();
+      return { ok: true, text: report(items, null, own, surface), result: { items }, ...(wantImage ? { image: snapshot({ items, surface, labeled:true }) || undefined } : {}) };
     }
     let out = null;
     for (let tries = 0; tries < 2; tries++) {   // 别处（玩家的编辑器）刚改过：按最新的再做一遍
-      out = applyOps(trayItems(), args.ops);
+      if (!await autoAllowed()) return { ok: false, error: 'shell_paused', text: '静默或拉闸期间暂停助手摆贝壳。' };
+      if (E?.surface === surface && (E.dirty || E.drag || E.ghost)) return { ok:false, error:'editing', text:'玩家还在摆放，请稍后再看。' };
+      const before = trayItems(surface);
+      out = applyOps(before, args.ops, surface);
       if (!out.results.some((r) => r.ok)) break;
-      const r = await commit(out.items, 'girl', ctx.via);
-      if (r.ok) { out.saved = true; break; }
-      if (r.code !== 'tray_changed') return { ok: false, error: r.code || 'save_failed', text: '存档失败：' + r.error };
+      const r = await commit(out.items, 'girl', ctx.via, surface);
+      if (r.ok) {
+        out.saved = true;
+        const saved = trayItems(surface);
+        out.comparison = compareShells(before, saved);
+        if (args.share !== false && out.results.every(step => step.ok) && sig(before) !== sig(saved)) offerPhoto(surface, before);
+        break;
+      }
+      if (r.code !== surface + '_changed' || tries === 1 || args.ops?.some?.(op => op?.op !== 'place')) return { ok: false, error: r.code || 'save_failed', text: '存档失败：' + r.error };
+      await I.refresh();
     }
-    const items = out.saved ? trayItems() : out.items, own = owners();
+    const items = trayItems(surface), own = owners();
     if (out.saved) {
-      const n = out.results.filter((r) => r.ok && r.op === 'place').length;
-      V3.emit('game:cabin-event', { type: 'tray_arrange', id: I.id('tray-event'), at: Date.now(), text: `她在门廊的沙盘里${n ? '摆了' + n + '枚贝壳' : '重新摆了贝壳'}`,
+      const n = out.comparison.added.length;
+      V3.emit('game:cabin-event', { type: surface === 'sill' ? 'window_display' : 'tray_arrange', id: I.id(surface+'-event'), at: Date.now(), text: `她在${surface === 'sill' ? '阁楼窗台上' : '门廊的沙盘里'}${n ? '摆了' + n + '枚贝壳' : '重新摆了贝壳'}`,
         detail: { by: 'girl', via: ctx.via, placed: n, total: items.length } });
-      lookAt();
+      lookAt(surface);
     }
-    return { ok: out.results.every((r) => r.ok), text: report(items, out.results, own), result: { items, results: out.results, saved: !!out.saved },
-      ...(wantImage ? { image: snapshot({ items }) || undefined } : {}) };
+    const c = out.comparison;
+    const delta = c ? '摆放前 ' + c.before + ' 枚，现在 ' + c.after + ' 枚。新增 ' + c.added.length + ' 枚，调整 ' + c.adjusted.length + ' 枚，收回 ' + c.removed.length + ' 枚，原样保留 ' + c.unchanged + ' 枚。\n' : '';
+    return { ok: out.results.every((r) => r.ok), text: delta + report(items, out.results, own, surface), result: { items, results: out.results, saved: !!out.saved },
+      ...(wantImage ? { image: snapshot({ items, surface, labeled:true }) || undefined } : {}) };
   }
-  if (V3.cabinTools) V3.cabinTools.register({
-    name: 'sand_tray',
-    description: `门廊上的沙盘展示盒（${TRAY0.w} × ${TRAY0.d} 厘米的沙子，贝壳按真实大小摆放）。你可以用它把收集到的贝壳摆成图案给玩家看。` +
-      'action=look 先看看现在摆了什么、还有哪些贝壳能用；action=apply 按顺序执行 ops 并保存，返回摆好后的文字说明、俯视草图和俯视图。' +
-      `坐标单位厘米，原点在沙盘正中：x 向右（-${TRAY0.w / 2}…${TRAY0.w / 2}），z 向前（-${TRAY0.d / 2} 靠墙…${TRAY0.d / 2} 朝外）；ry 是朝向角度。贝壳最长边 3–20 厘米，摆的时候留够间距。`,
-    parameters: {
-      type: 'object',
-      properties: {
-        action: { type: 'string', enum: ['look', 'apply'], description: 'look = 只看；apply = 执行 ops 并保存' },
-        ops: {
-          type: 'array', maxItems: 200, description: 'apply 时按顺序执行的操作',
-          items: {
-            type: 'object',
-            properties: {
-              op: { type: 'string', enum: ['place', 'move', 'remove', 'clear'], description: 'place 放一枚；move 挪 / 转 / 翻已有的一枚；remove 拿走一枚；clear 全部拿走' },
-              kind: { type: 'string', description: 'place：贝壳种类 id 或中文名（会从这一种里挑一枚空闲的）' },
-              uid: { type: 'string', description: '指定某一枚（look 的结果里有）；move / remove 必须给' },
-              prefer: { type: 'string', enum: ['big', 'small', 'rare'], description: 'place 只给 kind 时挑哪一枚：最大（默认）/ 最小 / 稀有花纹优先' },
-              x: { type: 'number', description: `厘米，-${TRAY0.w / 2}（左）到 ${TRAY0.w / 2}（右）` },
-              z: { type: 'number', description: `厘米，-${TRAY0.d / 2}（后，靠墙）到 ${TRAY0.d / 2}（前，朝外）` },
-              ry: { type: 'number', description: '朝向，角度' },
-              flip: { type: 'boolean', description: 'true = 翻过来底朝上' },
+  if (V3.cabinTools) for (const surface of ['tray','sill']) {
+    const area = spec(surface);
+    V3.cabinTools.register({
+      name: surface === 'sill' ? 'window_sill' : 'sand_tray',
+      description: `${title(surface)}（${area.w} × ${area.d} 厘米，最多 ${area.max} 枚，贝壳按真实大小摆放）。你可以用它把收集到的贝壳摆成图案给玩家看。` +
+        'action=look 先看看现在摆了什么、还有哪些贝壳能用；action=apply 按顺序执行 ops 并保存，返回摆好后的文字说明、俯视草图和俯视图。' +
+        `坐标单位厘米，原点在展示面正中：x 向右（-${area.w / 2}…${area.w / 2}），z 向前（-${area.d / 2} 靠墙…${area.d / 2} 朝外）；ry 是朝向角度。贝壳最长边 3–20 厘米，摆的时候留够间距。`,
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['look', 'apply'], description: 'look = 只看；apply = 执行 ops 并保存' },
+          ops: {
+            type: 'array', maxItems: 200, description: 'apply 时按顺序执行的操作',
+            items: {
+              type: 'object',
+              properties: {
+                op: { type: 'string', enum: ['place', 'move', 'remove', 'clear'], description: 'place 放一枚；move 挪 / 转 / 翻已有的一枚；remove 拿走一枚；clear 全部拿走' },
+                kind: { type: 'string', description: 'place：贝壳种类 id 或中文名（会从这一种里挑一枚空闲的）' },
+                uid: { type: 'string', description: '指定某一枚（look 的结果里有）；move / remove 必须给' },
+                prefer: { type: 'string', enum: ['big', 'small', 'rare'], description: 'place 只给 kind 时挑哪一枚：最大（默认）/ 最小 / 稀有花纹优先' },
+                x: { type: 'number', description: `厘米，-${area.w / 2}（左）到 ${area.w / 2}（右）` },
+                z: { type: 'number', description: `厘米，-${area.d / 2}（后，靠墙）到 ${area.d / 2}（前，朝外）` },
+                ry: { type: 'number', description: '朝向，角度' },
+                flip: { type: 'boolean', description: 'true = 翻过来底朝上' },
+              },
+              required: ['op'],
             },
-            required: ['op'],
           },
+          share: { type: 'boolean', description: '摆好后主动把成品图分享到主人 QQ 私聊（默认开启，中间步骤请设 false）。' },
+          image: { type: 'boolean', description: '要不要附俯视图（默认要；看不了图的模型可以传 false）' },
         },
-        image: { type: 'boolean', description: '要不要附俯视图（默认要；看不了图的模型可以传 false）' },
+        required: ['action'],
       },
-      required: ['action'],
-    },
-    run: runTool,
-  });
+      run: (args, ctx) => runTool(args, ctx, surface),
+    });
+  }
 
   const T = V3.sandTray = {
-    open() {
+    open(surface = 'tray') {
       if (!I || !I.ready) { toast(I && I.error || '小屋存档还在加载'); return null; }
       if (I.serverV1) { toast('小屋服务还是旧版存档，展示盒要等它升级（见 docs/INVENTORY-V2.md）。', '#f5aa73'); return null; }
-      if (!E) buildEditor();
-      if (!H.modalOpen('tray')) H.modal(E.card, { name: 'tray', onClose: closeEditor });
+      if (surface === 'sill' && !I.canSill()) { toast('请升级小屋服务后再摆窗台。'); return null; }
+      if (E?.surface === surface) return E.card;
+      if (E) T.close();
+      buildEditor(surface);
+      H.modal(E.card, { name: 'tray', cls:'tray-modal', onClose: closeEditor });
       E.rev = -1; E.dirty = false; load();
       cancelAnimationFrame(E.raf); E.raf = requestAnimationFrame(frame);
       return E.card;
     },
     close: () => H.closeModal('tray'),
     isOpen: () => !!(H && H.modalOpen && H.modalOpen('tray')),
-    items: () => trayItems().map((t) => ({ ...t })),
-    owners, spot, snapshot, commit, contents, trayModel, applyOps, sketch,
+    items: surface => trayItems(surface).map((t) => ({ ...t })),
+    makeShell: t => shellObj(t, owners().get(t.uid), 'sill'),
+    sillModel, vacant, autoAllowed, compareShells, offerPhoto, owners, spot, snapshot, commit, contents, trayModel, applyOps, sketch,
     objects: () => (live && live.root.visible ? [live.root] : []),
     SAND, W, D,
   };
   V3.on('inventory:change', () => {
     if (!E) return;
-    if (E.dirty || E.rev === inv().tray.rev) fillStrip(); else load();
+    if (E.ghost || E.drag) return;
+    if (E.dirty || E.rev === inv()?.[E.surface]?.rev) fillStrip(); else load();
   });
   V3.on('game:open', (what) => { if (what === 'tray' && H.mounted) T.open(); });
 
@@ -617,7 +775,7 @@
         ops.push({ op: 'place', kind: kinds[i % kinds.length], prefer: 'small', x: round1(x * 2.2), z: round1(z * 1.6 + 2), ry: Math.round(t * 57) });
       }
     }
-    const r = await V3.cabinTools.call('sand_tray', v === 'heart' ? { action: 'apply', ops } : { action: 'look' }, { via: 'token' });
+    const r = await V3.cabinTools.call('sand_tray', v === 'heart' ? { action: 'apply', ops, share:false } : { action: 'look' }, { via: 'token' });
     const old = document.getElementById('v3-traytool'); if (old) old.remove();
     document.body.append(U.el('div', { id: 'v3-traytool', style: { position: 'fixed', inset: '0', zIndex: '70', display: 'flex', gap: '12px', padding: '12px', background: '#1e2a56' } },
       r.image ? U.el('img', { src: r.image, style: { width: '512px', height: '512px', flex: 'none' } }) : null,

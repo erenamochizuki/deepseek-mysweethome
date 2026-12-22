@@ -118,6 +118,58 @@ test('Shanghai lunch starts only in window and is skipped on same day after comp
   tomorrow.tick(); assert.deepEqual(tomorrow.calls, ['eat']);
 });
 
+test('reply waits for every other queued action and never interrupts walking, collecting or leisure', () => {
+  const m = make();
+  m.actor.state = 'collect';
+  m.acceptEvents([{ id: 'r1', at: m.now(), action: 'reply_private' }]);
+  m.actor.state = 'wander'; m.tick();
+  assert.deepEqual(m.calls, []);
+  m.actor.state = 'idle';
+  m.acceptEvents([{ id: 'd1', at: m.now(), action: 'diary' }]);
+  assert.deepEqual(m.calls, ['write_diary']);
+  m.actor.behavior = { kind: 'read', leisure: true };
+  m.tick(); assert.deepEqual(m.calls, ['write_diary']);
+  m.actor.behavior = null; m.tick();
+  assert.deepEqual(m.calls, ['write_diary','reply_private']);
+});
+
+test('lunch and scheduled leisure are considered ahead of replies', () => {
+  for (const [hour, expected] of [['12:00:00', 'eat'], ['14:00:00', 'read']]) {
+    const m = make({ start: '2026-11-12T' + hour + '+08:00', live: true });
+    m.V3.cabinRoutine.leisure = [['read', 1]];
+    m.advance(91000);
+    m.acceptEvents([{ id: 'reply', action: 'reply_private', at: m.now() }]);
+    assert.deepEqual(m.calls, [expected]);
+  }
+});
+
+test('typing yields to automatic lunch and queued diary without replaying a burst of replies', () => {
+  const m = make({ start: '2026-11-12T11:29:59+08:00', live: true });
+  const send = (id, action = 'reply_private') => m.acceptEvents([{ id, action, at: m.now() }]);
+  send('r1'); send('r2');
+  m.actor.state = 'furniture';
+  m.advance(1000); m.tick();
+  assert.deepEqual(m.calls, ['reply_private', 'eat']);
+  m.actor.behavior = null; m.actor.state = 'idle'; m.tick();
+  assert.equal(m.calls.length, 2);
+  send('r3'); send('d', 'diary');
+  assert.deepEqual(m.calls, ['reply_private', 'eat', 'reply_private', 'write_diary']);
+});
+
+test('only the newest deferred reply remains, and it expires after two minutes', () => {
+  const m = make();
+  m.actor.state = 'collect';
+  const send = id => m.acceptEvents([{ id, action: 'reply_private', at: m.now() }]);
+  send('old'); m.advance(90000); send('new');
+  m.acceptEvents([{ id: 'late-delivery', action: 'reply_private', at: m.now() - 90000 }]);
+  m.advance(31000); m.actor.state = 'idle'; m.tick();
+  m.actor.behavior = null; m.tick();
+  assert.deepEqual(m.calls, ['reply_private']);
+  m.actor.state = 'wander'; send('expired'); m.advance(120000);
+  m.actor.state = 'idle'; m.tick();
+  assert.deepEqual(m.calls, ['reply_private']);
+});
+
 test('accepts only fresh allowed external events and successful typed AI actions, defers during occupation', async () => {
   const m = make(); m.advance(1000);
   const now = m.now();

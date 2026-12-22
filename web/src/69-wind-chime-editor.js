@@ -117,41 +117,11 @@
       const items = inv().found[k.id]?.items.filter(it => !used.has(it.uid)); if (!items?.length) continue;
       groups.push({ k, items });
     }
-    if (!groups.length) {
-      e.drawer.replaceChildren(el('p', { class: 'tray-empty' }, '收藏盒里没有空闲的挂件'));
-      return;
-    }
-    const previousKinds = e.drawer.querySelector('.chime-kinds')?.scrollLeft || 0;
-    const previousItems = e.drawer.querySelector('.chime-items')?.scrollLeft || 0;
-    const kinds = el('div', { class: 'chime-kinds', role: 'group', 'aria-label': '贝壳种类' });
-    const list = el('div', { class: 'chime-items', role: 'group' });
-    e.drawer.replaceChildren(kinds, list);
-    function show({ k, items }, scroll = 0) {
-      e.kind = k.id;
-      for (const tab of kinds.children) tab.setAttribute('aria-pressed', String(tab.dataset.kind === k.id));
-      list.setAttribute('aria-label', k.name + '的可用挂件');
-      list.replaceChildren();
-      for (const it of items) {
-        const pat = R.pattern(it.pat), crown = R.crown(k, it.size);
-        const pick = el('button', { type: 'button', class: 'chime-pick', 'data-uid': it.uid, 'aria-label': k.name + ' · ' + pat.name + ' · ' + it.size + ' mm' },
-          el('img', { src: V3.shellIcons.get(k.id, { size: H.iconPx(44), pat: it.pat }), alt: '', draggable: 'false' }),
-          el('span', null, `${it.size} mm`), el('span', null, pat.name), crown ? V3.collection.crownEl(crown) : null);
-        pick.addEventListener('pointerdown', ev => drag(e, ev, it.uid, false));
-        pick.onclick = ev => { if (ev.detail === 0) place(e, it.uid, e.strand); };
-        list.append(pick);
-      }
-      list.scrollLeft = scroll;
-    }
-    for (const group of groups) {
-      const { k, items } = group;
-      kinds.append(el('button', { type: 'button', class: 'chime-kind', 'data-kind': k.id, onclick: () => show(group) },
-        el('img', { src: V3.shellIcons.get(k.id, { size: H.iconPx(64) }), alt: '', draggable: 'false' }),
-        k.name, el('span', { class: 'chime-stock' }, String(items.length))));
-    }
-    kinds.scrollLeft = previousKinds;
-    const selected = groups.find(group => group.k.id === e.kind);
-    show(selected || groups[0], selected ? previousItems : 0);
-    if (!selected) kinds.scrollLeft = 0;
+    V3.shellPicker(e.drawer, groups, {
+      noun: '挂件', empty: '收藏盒里没有空闲的挂件',
+      onDrag: (ev, k, it) => drag(e, ev, it.uid, false),
+      onPick: it => place(e, it.uid, e.strand),
+    });
   }
   function redraw(e) {
     e.model?.group.removeFromParent(); e.model = C.build(e.slot, e.draft, e.own, { fullRopes: true }); e.scene.add(e.model.group);

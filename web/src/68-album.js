@@ -133,6 +133,8 @@
     const body = U.el('div', { class: 'hud-card-body alb-body' }), foot = U.el('div', { class: 'alb-foot hide' }), count = U.el('span', { class: 'alb-count', 'aria-live': 'polite' });
     const card = U.el('div', { class: 'hud-card alb-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
       U.el('div', { class: 'hud-card-head' }, U.el('div', { class: 'hud-card-title' }, title), count,
+        V3.cabinLife ? U.el('button',{type:'button',class:'life-shortcut',onclick:()=>V3.cabinLife.open(diary?'library':'art')},
+          diary?'我的书架':'私人画册') : null,
         U.el('button', { class: 'hud-x', type: 'button', title: '关闭', 'aria-label': '关闭', onclick: () => AL.close() }, '✕')),
       body, foot);
     s.card = card; s.body = body; s.foot = foot; s.count = count;

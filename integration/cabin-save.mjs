@@ -67,7 +67,7 @@ function syncDirectory(dir) {
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
-export function createSaveGenerations({ dataDir, webRoot }) {
+export function createSaveGenerations({ dataDir, webRoot, restoreLife }) {
   const root = path.resolve(dataDir);
   ensurePrivate(root, webRoot);
   const parent = path.join(root, 'cabin-generations');
@@ -113,6 +113,7 @@ export function createSaveGenerations({ dataDir, webRoot }) {
         const recipes = archive.source === 'browser' && !archive.recipes?.length
           ? backupRecipes({ dataDir: active(), webRoot }) : archive.recipes;
         restoreRecipes(next, recipes);
+        restoreLife?.(next,archive.life);
         syncDirectory(next.dataDir);
         syncDirectory(parent);
         fs.writeFileSync(temp, id + '\n', { flag: 'wx', mode: 0o600, flush: true });

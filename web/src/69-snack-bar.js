@@ -44,6 +44,7 @@
     durian: ['刚才在门口就闻到啦！', '这么多刺，里面居然这么软。'], dried_fish: ['咔嚓，小尾巴最酥！', '这条小鱼干越嚼越香。'],
     berry_star: ['我想把莓酱心留到最后。', '咬掉一个角，还有四个！'], osmanthus_oolong: ['桂花在杯子里转圈呢。', '抿一口，嘴里还有花香。'],
     birthday_cake: ['我许好愿啦，该分蛋糕了！', '这块夹着莓果酱，给你留一口。'],
+    roasted_sweet_potato: ['外面香香的，里面软乎乎！', '小心烫，先吹一吹再吃。'],
     bottled_milk: ['玻璃瓶冰冰的，捧着好舒服。', '喝完这口，我有白胡子了吗？'],
   };
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -267,7 +268,8 @@
     const a = V3.actor, list = snacks();
     if (girlBusy || feeding || !a || !I.ready || I.serverV1) return false;
     if (!list.length) { if (o.force && a.say) a.say('零食篮空空的……', 'sad'); return false; }
-    if (!['idle', 'wander'].includes(a.state) || a.behavior || a.held || (a.resting && !o.force) || V3.shellControls?.busy) return false;
+    const replying = a.behavior?.kind === 'reply_private';
+    if ((!replying && (!['idle', 'wander'].includes(a.state) || a.behavior)) || a.held || (a.resting && !o.force) || V3.shellControls?.busy) return false;
     const spot = basketSpot(); if (!spot) return false;
     const it = choose(list);
     girlBusy = true;
@@ -275,6 +277,7 @@
       try {
         const [x, y, z] = spot.approach, p = a.pos;
         const here = p && Math.hypot(p[0] - x, p[2] - z) < 0.15 && Math.abs(p[1] - y) < 0.5;
+        if (here && replying) a.cancelBehavior('preempted');
         if (!here && !(await a.goto(x, z, y))) return;
         if (!['idle', 'wander'].includes(a.state) || a.behavior) return;
         await feed(it.uid, 'girl', { force: o.force });

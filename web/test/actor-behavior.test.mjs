@@ -90,11 +90,11 @@ test('manual aquarium invite uses the normal visit and auto-feed behavior',async
   a.cancelBehavior('test-complete');
 });
 
-test('owner tank visit preempts desk work only after its route is verified', async t => {
+test('owner tank visit preempts diary work only after its route is verified', async t => {
   const {V,a,until,events}=await cabin(t);a.place(-2.4,-7.5,0,1);
   const target={key:'west',center:[-2,1,-7.5],yaw:0,width:2,depth:1,outdoor:true};
   V.shallows={watchTarget:()=>target};
-  assert.ok(a.startBehavior('reply_private',{hold:true}));
+  assert.ok(a.startBehavior('write_diary',{hold:true}));
   until(()=>a.behavior?.phase==='action');
   assert.equal(a.state,'furniture');
   assert.equal(a.startBehavior('watch_tank',{interrupt:true}),false,'ordinary leisure cannot interrupt desk work');
@@ -103,10 +103,10 @@ test('owner tank visit preempts desk work only after its route is verified', asy
   try {
     assert.equal(a.behaviorAvailability('watch_tank',opts).reason,'unreachable');
     assert.equal(a.startBehavior('watch_tank',opts),false);
-    assert.equal(a.behavior.kind,'reply_private','do not cancel the old activity without a reachable route');
+    assert.equal(a.behavior.kind,'write_diary','do not cancel the old activity without a reachable route');
   } finally {V.nav.path=path;}
   assert.equal(a.startBehavior('watch_tank',opts),true);
-  assert.ok(events.some(e=>e.kind==='reply_private'&&e.phase==='cancelled'&&e.reason==='preempted'));
+  assert.ok(events.some(e=>e.kind==='write_diary'&&e.phase==='cancelled'&&e.reason==='preempted'));
   until(()=>a.behavior?.phase==='action');
   assert.equal(a.behavior.kind,'watch_tank');
   assert.notEqual(a.state,'furniture');
@@ -208,6 +208,8 @@ for (const parallelBlink of [false, true]) {
 
 test('an invitation selects its own telescope, reaches it and sits before action', async t => {
   const { a, V, HB, until } = await cabin(t);
+  V.env = { state: { stars: 1 } };
+  assert.deepEqual(a.behaviorAvailability('stargaze'), { available: true });
   V.starView = {reason: () => ''};
   const scope = HB.furnInstances('telescope')[0], key = 'telescope:' + scope.cell.join(',');
   const [x, y, z] = scope.cell;
@@ -219,10 +221,125 @@ test('an invitation selects its own telescope, reaches it and sits before action
   until(() => a.behavior?.phase === 'action');
   assert.equal(a.behavior.seated, true);
   assert.equal(a.behavior.together, true);
+  assert.deepEqual(a.behaviorAvailability('stargaze'), { available: false, reason: 'busy' });
   assert.equal(a.join('stargaze', {telescopeKey:'telescope:missing'}), false);
   assert.equal(a.behavior.telescopeKey, key);
   a.cancelBehavior('player');
   assert.equal(a._dbg.seated, false);
+});
+
+async function evening(t, hour) {
+  let now = Date.parse('2026-12-17T' + hour + '+08:00');
+  t.mock.method(Date, 'now', () => now);
+  const c = await cabin(t), { V, T, window } = c;
+  V.PAGE = 'cabin';
+  V.game = { live: true, auto: true, S: {} };
+  V.env = { state: { stars: 1 } };
+  V.starView = { reason: () => '', isOpen: false };
+  loadV3(['88-cabin-night', '89-cabin-routine'], { core: false, three: T, document: window.document,
+    globals: { V3: V, __READY: true, localStorage: { length: 0, getItem: () => null, setItem() {} } } });
+  return { ...c, tick(ms = 1500) { now += ms; V.cabinRoutine.tick(); } };
+}
+
+test('a telescope invitation survives bedtime and releases the night routine when the chart closes', async t => {
+  const { a, V, tick, until, step } = await evening(t, '23:44:59');
+  assert.ok(a.join('stargaze', { while: () => a.behavior.phase !== 'action' || V.starView.isOpen }));
+  step(1.5); tick();
+  assert.equal(V.cabinNight.state().due, true);
+  assert.equal(a.behavior.hold, true, 'still on her way to the telescope');
+  until(() => a.behavior?.phase === 'action');
+  V.starView.isOpen = true;
+  step(3); tick();
+  assert.equal(a.behavior?.kind, 'stargaze');
+  V.starView.isOpen = false;
+  step(.1); tick();
+  assert.equal(a.behavior?.kind, 'sleep');
+  assert.equal(a.join('stargaze'), false, 'the ordinary invitation still respects sleep');
+});
+
+test('private replies wait for a shared chart, then run at the desk once even after a long visit', async t => {
+  const { a, V, tick, until, events, step } = await evening(t, '22:30:00');
+  assert.ok(a.join('stargaze', { while: () => a.behavior.phase !== 'action' || V.starView.isOpen }));
+  const reply = { action: 'reply_private', id: 'reply', at: Date.now() };
+  V.cabinRoutine.acceptEvents([reply]);
+  assert.equal(a.behavior?.kind, 'stargaze');
+  until(() => a.behavior?.phase === 'action');
+  V.starView.isOpen = true;
+  step(3); tick(180000);
+  assert.equal(a.behavior?.kind, 'stargaze');
+  V.starView.isOpen = false;
+  step(.1); tick();
+  assert.equal(a.behavior?.kind, 'reply_private');
+  until(() => !a.behavior);
+  tick();
+  assert.equal(events.filter(e => e.kind === 'reply_private' && e.phase === 'action').length, 1);
+});
+
+test('autonomous stargazing yields to sleep, private replies leave her asleep', async t => {
+  const { a, V, tick, until, events } = await evening(t, '23:44:59');
+  assert.ok(a.startBehavior('stargaze'));
+  tick();
+  assert.equal(a.behavior?.kind, 'sleep');
+  until(() => a.behavior?.phase === 'action');
+  V.cabinRoutine.acceptEvents([{ action: 'reply_private', id: 'sleep-reply', at: Date.now() }]);
+  tick();
+  assert.equal(a.behavior?.phase, 'action');
+  assert.equal(a.behavior?.kind, 'sleep');
+  assert.equal(events.some(e => e.kind === 'reply_private'), false);
+});
+
+test('a private reply cannot interrupt an album, and is interruptible en route and at the desk', async t => {
+  const { a, V, tick, until, events } = await evening(t, '21:00:00');
+  assert.ok(a.join('album'));
+  V.cabinRoutine.acceptEvents([{ action: 'reply_private', id: 'album-reply', at: Date.now() }]);
+  assert.equal(a.behavior?.kind, 'album');
+  assert.equal(a.startBehavior('reply_private', { interrupt: true }), false);
+  until(() => a.behavior?.phase === 'action');
+  tick();
+  assert.equal(a.behavior?.kind, 'album');
+  a.endBehavior(); tick();
+  assert.equal(a.behavior?.kind, 'reply_private');
+  assert.ok(a.join('stargaze'));
+  assert.equal(a.behavior.kind, 'stargaze');
+  a.cancelBehavior('player'); tick();
+  assert.equal(a.behavior, null, 'no replay of a cancelled trip');
+  V.cabinRoutine.acceptEvents([{ action: 'reply_private', id: 'desk-reply', at: Date.now() }]);
+  until(() => a.behavior?.phase === 'action');
+  assert.equal(a.behavior.kind, 'reply_private');
+  assert.equal(a.state, 'furniture');
+  assert.equal(a.startBehavior('stargaze', { telescopeKey: 'missing' }), false);
+  assert.equal(a.behavior.kind, 'reply_private');
+  assert.ok(a.startBehavior('read'));
+  assert.equal(a.behavior.kind, 'read');
+  assert.equal(a._dbg.seated, false);
+  assert.deepEqual(events.filter(e => e.kind === 'reply_private').map(e => e.phase),
+    ['started', 'cancelled', 'started', 'action', 'cancelled']);
+});
+
+test('bedtime interrupts typing and new replies cannot keep her at the desk', async t => {
+  const { a, V, tick, until } = await evening(t, '23:29:59');
+  V.cabinRoutine.acceptEvents([{ action: 'reply_private', id: 'before-bed', at: Date.now() }]);
+  until(() => a.behavior?.phase === 'action');
+  assert.equal(a.behavior.kind, 'reply_private');
+  tick(16 * 60000); // Move the wall clock past the diary deadline while she is typing.
+  assert.equal(a.behavior?.kind, 'sleep');
+});
+
+test('a deferred retry in a cabin without a bed keeps ordinary activities enabled until a bed is available', async t => {
+  const { a, HB, tick } = await evening(t, '23:50:00');
+  const furniture = HB.furnInstances;
+  HB.furnInstances = id => id === 'bed' ? [] : furniture(id);
+  tick();
+  assert.equal(a.resting, false);
+  assert.ok(a.startBehavior('read'));
+  tick(60000);
+  assert.equal(a.resting, false);
+  assert.equal(a.behavior?.kind, 'read');
+  HB.furnInstances = furniture;
+  a.cancelBehavior('player');
+  tick(6000);
+  assert.equal(a.behavior?.kind, 'sleep');
+  assert.equal(a.resting, true);
 });
 
 test('reply uses Run; diary/draw walk; reading uses the real bookshelf without UI', async t => {
@@ -410,7 +527,22 @@ test('drinks use a separate standing and seated pose, including rigs without a d
   }
 });
 
-test('feeding while she is walking to a behavior is refused without cancelling it', async t => {
+test('feeding redirects a trip to the computer and poking stops typing', async t => {
+  const { a, until } = await cabin(t);
+  assert.ok(a.startBehavior('reply_private'));
+  assert.ok(a.snack({ kind: 'eat' }));
+  assert.equal(a.behavior, null);
+  assert.ok(a.snacking);
+  assert.equal(a.startBehavior('reply_private'), false);
+  until(() => a.state === 'idle');
+  assert.ok(a.startBehavior('reply_private'));
+  until(() => a.behavior?.phase === 'action');
+  assert.ok(a.poke());
+  assert.equal(a.behavior, null);
+  assert.equal(a.state, 'respond');
+});
+
+test('feeding while she is walking to read is refused without cancelling it', async t => {
   const { a } = await cabin(t);
   assert.equal(a.startBehavior('read', { seconds: 8 }), true);
   const b0 = a.behavior;

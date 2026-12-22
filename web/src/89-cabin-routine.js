@@ -103,11 +103,14 @@
   function available() {
     return !(V3.backgroundPaused?.() ?? document.hidden) && !document.body?.classList.contains('ui-off') && !V3.arrange?.on && !V3.fb?.enabled;
   }
+  // 回复动画随时能让位，去电脑的路上和已经坐下都一样。
+  const freeForAction = actor => actor.behavior?.kind === 'reply_private' ||
+    (!actor.behavior && ['idle', 'wander'].includes(actor.state));
   function dispatch(action, opts, drawing) {
     const actor = V3.actor;
     if (!actor || V3.shellControls?.busy) return false;
-    const cur = actor.behavior, free = ['idle', 'wander'].includes(actor.state) && !cur;
-    // 她真的刚做过的事（回了私聊、写了日记、画了画）：正在收拾沙滩也放下去演；自己找的消遣给任何派来的事让路（2026-11-14）
+    const cur = actor.behavior, free = freeForAction(actor);
+    // 回复动作单独等空闲，其他外部活动可以中断收拾。
     const urgent = EXTERNAL.has(action);
     const watering = cur?.kind === 'garden_water';
     const yielding = watering || !!(cur && cur.leisure) || (urgent && !cur && actor.state === 'collect');
@@ -142,8 +145,11 @@
   // 她闲着（站着 / 闲逛）时按权重挑一样消遣去做；挑中的做不了（没有那件家具、走不到、下雨不看海）就换下一样
   function startLeisure() {
     const actor = V3.actor;
-    if (!actor || actor.behavior || !['idle', 'wander'].includes(actor.state) || V3.shellControls?.busy) return false;
-    const pool = (V3.cabinRoutine.leisure || LEISURE).slice();
+    if (!actor || !freeForAction(actor) || V3.shellControls?.busy) return false;
+    // The connected service chooses a book and schedules complete drawings.
+    // Keep short, uncommissioned sketches in the local leisure pool.
+    const pool = (V3.cabinRoutine.leisure || LEISURE).filter(([k]) =>
+      !V3.cabinLife?.connected() || (k !== 'read' && (k !== 'draw' || V3.cabinLife.settings?.drawing)));
     while (pool.length) {
       let r = Math.random() * pool.reduce((sum, p) => sum + p[1], 0), i = 0;
       while (i < pool.length - 1 && (r -= pool[i][1]) >= 0) i++;
@@ -153,7 +159,15 @@
     }
     return false;
   }
+  // 单独保留最近一次回复，不占普通队列的位置，也不参与夜间唤醒。
+  let reply = null;
   function enqueue(action, now = Date.now()) {
+    if (action === 'reply_private') {
+      if (V3.actor?.behavior?.kind !== 'reply_private' && !V3.actor?.resting && (!reply || now + TTL > reply.expires)) {
+        reply = { expires: now + TTL };
+      }
+      return true;
+    }
     if ((action === 'recipe_read' || action === 'recipe_write') && V3.actor?.behavior?.kind === action) return true;
     if (!isAction(action) || pending.some(p => p.action === action) || pending.length >= 6) return false;
     pending.push({ action, expires: now + TTL });
@@ -186,31 +200,56 @@
     take: action => { const i = pending.findIndex(p => p.action === action); if (i !== -1) pending.splice(i, 1); return i !== -1; },
     run: (action, opts) => { const i = pending.findIndex(p => p.action === action); if (i === -1 || !dispatch(action, opts, pending[i].drawing)) return false; pending.splice(i, 1); return true; },
   };
+  function expired(item, now, sharingSky) {
+    if (item.pausedAt != null) {
+      if (sharingSky) return false;
+      item.expires += Math.max(0, now - item.pausedAt);
+      item.pausedAt = null;
+    }
+    if (item.expires <= now) return true;
+    if (sharingSky) item.pausedAt = now;
+    return false;
+  }
   function tick() {
     const now = Date.now(), night = V3.cabinNight;
-    for (let i = pending.length - 1; i >= 0; i--) if (pending[i].expires <= now) pending.splice(i, 1)[0].drawing?.expired();
+    // 点了「一起看星星」后，保留上阁楼和看星图的时间。排队中的动作在离开时继续计时。
+    const b = V3.actor?.behavior;
+    const sharingSky = b?.kind === 'stargaze' && b.together && b.hold && (b.phase !== 'action' || V3.starView?.isOpen);
+    for (let i = pending.length - 1; i >= 0; i--) {
+      if (expired(pending[i], now, sharingSky)) pending.splice(i, 1)[0].drawing?.expired();
+    }
+    if (reply && (b?.kind === 'sleep' || expired(reply, now, sharingSky))) reply = null;
     if (night) night.guard(now);   // past 08:00 she gets up even while the page cannot act (hidden tab, arrange mode)
     if (!available() || !window.__READY || !V3.actor) return;
     void flush();
-    // A requested photo owns the short trip to the tank. Leave queued routine actions for after capture.
-    if (inChat || V3.shallows?.tankCapturePending || V3.starView?.capturePending) return;
-    if (night && night.tick(now, NIGHT_IO)) return;   // asleep, on her way to bed, or up for a night-time reply: nothing else is scheduled
+    if (inChat || sharingSky || V3.shallows?.tankCapturePending || V3.starView?.capturePending) return;
+    if (night && night.tick(now, NIGHT_IO)) return;   // 夜间作息接管时，不派发白天的活动。
+    if (V3.cabinLife?.task) return;
     const next = pending.findIndex(p => dispatch(p.action, undefined, p.drawing));
     if (next !== -1) { pending.splice(next, 1); return; }
-    if (!V3.game?.live || !V3.game.auto) return;
+    if (V3.game?.live && V3.game.auto && automatic(now)) return;
+    const actor = V3.actor;
+    if (reply && !pending.length && !actor.behavior && actor.state === 'idle' && !actor.resting &&
+        !V3.shellControls?.busy && actor.startBehavior?.('reply_private')) reply = null;
+  }
+  function automatic(now) {
+    if (V3.cabinLife?.paused) return false;
     const { day, minute } = dayAndMinute(now);
-    if (minute >= 11 * 60 + 30 && minute < 13 * 60 && lunchDay !== day && get(MEAL_KEY) !== day && now >= nextLunch) {
+    if (!V3.cabinLife?.connected() && minute >= 11 * 60 + 30 && minute < 13 * 60 && lunchDay !== day && get(MEAL_KEY) !== day && now >= nextLunch) {
       nextLunch = now + 5000;
-      if (dispatch('meal')) { lunchStartedDay = day; return; }
+      if (dispatch('meal')) { lunchStartedDay = day; return true; }
     }
     // 夜间、对话队列和午饭先处理；她站着或闲逛时才拿壶，闲暇消遣排在后面。
     const actor = V3.actor;
-    if (!pending.length && V3.windowGarden?.water && V3.game.S?.gardenHelp !== false && !actor.behavior &&
-        ['idle', 'wander'].includes(actor.state) && actor.startBehavior?.('garden_water', { interrupt: true })) return;
+    if (!pending.length && V3.windowGarden?.water && V3.game.S?.gardenHelp !== false && freeForAction(actor) &&
+        actor.startBehavior?.('garden_water', { interrupt: true })) return true;
     // 零食（69-snack-bar）：有零食、她闲着、离上次够久了，偶尔自己去冰箱上的零食篮拿一份吃
     // 检查间隔可在设置「零食」里调（默认 5 分钟；snackBar.settings() 给出 checkMs）
-  if (now >= nextSnack) { nextSnack = now + (V3.snackBar?.settings?.().checkMs || 300000); if (V3.snackBar?.considerGirl?.(now)) return; }
-    if (now >= nextLeisure) nextLeisure = now + (startLeisure() ? 10 * 60000 : 15000);
+    if (now >= nextSnack) { nextSnack = now + (V3.snackBar?.settings?.().checkMs || 300000); if (V3.snackBar?.considerGirl?.(now)) return true; }
+    if (now < nextLeisure) return false;
+    const started = startLeisure();
+    nextLeisure = now + (started ? 10 * 60000 : 15000);
+    return started;
   }
   function receiveAction(action) { enqueue(action); tick(); }
   async function chat(post) {

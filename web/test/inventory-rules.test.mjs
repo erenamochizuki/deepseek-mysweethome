@@ -81,6 +81,7 @@ test('v1 inventories upgrade deterministically, never with crowns', () => {
   assert.deepEqual(a.found.scallop.items.map((x) => x.at), [100, 250, 400]);
   for (const it of a.found.scallop.items) { assert.equal(it.pat, 'plain'); assert.equal(R.crown(catalog.kind('scallop'), it.size), null); }
   assert.equal(a.placements['loft-window'].uid, 'legacy:scallop:0');
+  assert.deepEqual(a.sill, { rev: 0, items: [{ uid: 'legacy:scallop:0', x: 0, z: 0, ry: 0 }] });
   assert.equal(a.coins, 0); assert.deepEqual(a.tray, { rev: 0, items: [] });
   // legacy op (旧浏览器档) 导入一次
   const s = R.freshState();
@@ -160,6 +161,62 @@ function page(initial = {}) {
 const strands = (...first) => [first, [], [], [], []];
 const bead = (uid, gap = 4) => ({ uid, gap });
 const chime = (rows, base = 0, slot = 'door') => ({ op: 'chime_set', id: `ch-${slot}-${base}`, slot, base, bar: 'driftwood', strands: rows, by: 'player' });
+
+test('窗台最多十枚，整组保存并和沙盘、风铃、寄居蟹、售卖互斥', () => {
+  const { R, catalog } = rules(), s = R.freshState(), act = op => run(R, catalog, s, op);
+  const items = Array.from({ length: 11 }, (_, i) => ({ uid: 'm' + i, x: i * 8 - 40, z: 0, ry: i / 2 }));
+  for (const { uid } of items) act(collect(uid, 'moon', 99));
+  const set = (base, items) => act({ op: 'sill_set', id: 'sill' + base, items, base, by: 'girl', via: 'conversation' });
+  assert.deepEqual(R.clampDisplay(R.SILL, 60, -30), { x: 46, z: -17 });
+  assert.deepEqual(R.clampDisplay(R.TRAY, 60, -30), { x: 44, z: -29 });
+  assert.throws(() => set(0, items), /invalid_input/);
+  assert.throws(() => set(0, [items[0], items[0]]), /invalid_input/);
+  assert.throws(() => set(0, [{ ...items[0], z: -18.1 }]), /invalid_input/);
+  assert.throws(() => set(0, [{ ...items[0], uid: 'missing' }]), /not_owned/);
+  assert.deepEqual(set(0, items.slice(0, 10)), { sillRev: 1 });
+  assert.throws(() => set(0, []), /sill_changed/);
+  assert.deepEqual(R.available(s.inventory, 'moon').map(it => it.uid), ['m10']);
+  assert.equal(R.usedUids(s.inventory, 'sill').size, 0);
+  assert.equal(R.usedUids(s.inventory, 'tray').size, 10);
+  assert.throws(() => act({ op: 'sell', id: 'sell', uids: ['m1'] }), /in_use/);
+  assert.throws(() => act(chime(strands(bead('m2')))), /in_use/);
+  assert.throws(() => act({ op: 'shore_loan', id: 'loan', expected: null, next: 'm3' }), /in_use/);
+  const tray = item => act({ op: 'tray_set', id: 'tray', base: 0, items: [item], by: 'player' });
+  assert.throws(() => tray(items[9]), /in_use/);
+  tray(items[10]);
+  assert.throws(() => set(1, items.slice(1)), /in_use/);
+  assert.deepEqual(R.parseInventory(structuredClone(s.inventory), { catalog }), s.inventory);
+  const duplicate = structuredClone(s.inventory);
+  duplicate.tray.items[0].uid = 'm6';
+  assert.throws(() => R.parseInventory(duplicate, { catalog }), /in_use/);
+  assert.deepEqual(set(1, []), { sillRev: 2 });
+  assert.equal(s.inventory.placements['loft-window'], undefined);
+  assert.equal(R.available(s.inventory, 'moon').length, 10);
+});
+
+test('离线窗台编辑后重新打开、导出恢复、按旧摆件接口收回都保留剩余贝壳', async () => {
+  const p = page(), client = p.V3.cabinInventory;
+  await client.start();
+  for (const id of ['a', 'b']) await client.perform(collect(id, 'pearl', 120));
+  const slot = 'loft-window';
+  assert.ok((await client.perform({ op: 'place', id: 'old', kind: 'pearl', uid: 'a', slot, by: 'girl' })).ok);
+  const items = [{ uid: 'a', x: -8.24, z: 0, ry: 1.5708 }, { uid: 'b', x: 8, z: 4, ry: -2.4, flip: true }];
+  const saved = await client.perform({ op: 'sill_set', id: 'new', base: 1, items, by: 'player' });
+  assert.equal(saved.sillRev, 2);
+  const reopened = page(Object.fromEntries(p.mem)).V3.cabinInventory;
+  await reopened.start();
+  assert.deepEqual(reopened.data.inventory.sill.items, [{ uid: 'a', x: -8.2, z: 0, ry: 1.571 }, items[1]]);
+  const target = page().V3.cabinInventory;
+  await target.start();
+  const restored = await target.restore(reopened.exportData());
+  assert.deepEqual(restored.inventory.sill, saved.inventory.sill);
+  const undo = expectedId => target.perform({ op: 'return', id: 'undo', slot, by: 'player', expectedId });
+  assert.equal((await undo('old')).code, 'placement_changed');
+  const returned = await undo(restored.inventory.placements[slot].id);
+  assert.equal(returned.uid, 'a');
+  assert.deepEqual(returned.inventory.sill, { rev: 3, items: [items[1]] });
+  assert.equal(returned.inventory.placements[slot].uid, 'b');
+});
 
 test('风铃整套替换、跨用途锁定、取下后还是原来那枚', () => {
   const { R, catalog } = rules(), s = R.freshState(), act = op => run(R, catalog, s, op);
@@ -288,6 +345,32 @@ test('local backend: corrupt save is reported, not overwritten', async () => {
   assert.equal(V3.cabinInventory.ready, false);
   assert.match(V3.cabinInventory.error, /读不了/);
   assert.equal(mem.get('v3.inventory'), '{"v":2,"broken":true}');
+});
+
+test('未升级的 v2 服务只接收能完整保留窗台的旧格式迁移', async () => {
+  const p = page(), offline = p.V3.cabinInventory;
+  await offline.start();
+  await offline.perform(collect('a', 'scallop', 130));
+  await offline.perform({ op: 'place', id: 'old', kind: 'scallop', slot: 'loft-window', by: 'girl' });
+  const sent = [], { sill, ...initial } = p.V3.inventoryRules.empty();
+  const fetch = async (url, opts) => {
+    const op = opts.body && JSON.parse(opts.body);
+    if (op) sent.push(op);
+    return { ok: true, json: async () => ({ ok: true, initialized: !!op, rev: op ? 1 : 0, inventory: op?.inventory || initial }) };
+  };
+  const h = loadV3(['58-inventory-rules', '59-cabin-inventory'], { globals: {
+    fetch, __CABIN_LOCAL_INVENTORY: true, document: { addEventListener() {} }, localStorage: { getItem: k => p.mem.get(k) },
+  } });
+  const remote = h.V3.cabinInventory;
+  assert.ok(await remote.start());
+  assert.equal(remote.canSill(), false);
+  assert.equal(sent[0].inventory.sill, undefined);
+  assert.equal(sent[0].inventory.placements['loft-window'].uid, 'a');
+  const op = { op: 'sill_set', id: 'edit', base: 1, items: [{ uid: 'a', x: 2, z: 0, ry: 1.2 }], by: 'player' };
+  assert.ok((await offline.perform(op)).ok);
+  assert.equal((await remote.perform(op)).code, 'old_server');
+  assert.equal((await remote.restore(offline.exportData())).code, 'old_server');
+  assert.equal(sent.length, 1);
 });
 
 // 新页面 + 旧版（v1）本机服务：读回来的存档升级成 v2 给页面用；collect 照 v1 的格式发；v2 操作不发出去

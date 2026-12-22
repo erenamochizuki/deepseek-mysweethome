@@ -78,7 +78,7 @@
     if (!support(HB, p, def.fit[0] / 2) || !free(HB, p, def.fit, c)) return null;
     const a = nav && approach(HB, H, nav, p, H.loftY, c, 0.65, 1.65, side);
     if (!a && def !== GARDEN) return null;
-    return { ...def, position: p, approach: a || null, layer: 'loft', yaw: yaw(HB), cell: [c[0], c[1]-1, c[2]] };
+    return { ...def, position: p, approach: a || null, layer: 'loft', yaw: yaw(HB), facing: Math.atan2(nx, nz), cell: [c[0], c[1]-1, c[2]] };
   }
 
   function sillSlot(HB, L, nav, def = SILL) {
@@ -189,18 +189,59 @@
     return holder;
   }
 
+  // The sill has its own hit target even when empty. Its local +z always points
+  // into the room, so the left and right edges match the editor after house rotations.
+  function mountSill(group, def) {
+    const holder = new THREE.Group(), board = V3.sandTray.sillModel();
+    holder.name = 'shell-decor:' + def.id;
+    Object.assign(holder.userData, { clickable: 'shellSill', shellDecorSlot: def.id });
+    holder.position.set(...def.position);
+    holder.rotation.y = def.facing;
+    board.position.y = .02;
+    // Include the face of the supporting block. At loft scale the lip alone is
+    // only a few pixels deep, especially when looking horizontally at it.
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(1.004, 1.004, 1.004), new THREE.MeshBasicMaterial({ visible: false }));
+    Object.assign(hit.userData, { noShadow: true, noReceive: true, fbOverlay: true });
+    hit.position.set(0, -.5, -.275);
+    const shells = new THREE.Group();
+    shells.position.y = board.position.y;
+    holder.add(board, hit, shells); group.add(holder);
+    return { def, holder, shells };
+  }
+
+  function syncSill(r, sill) {
+    if (r.sill === sill) return;
+    r.sill = sill;
+    const signature = JSON.stringify(sill.items);
+    if (r.signature === signature) return;
+    r.signature = signature;
+    for (const child of [...r.shells.children]) remove(child);
+    for (const t of sill.items) {
+      const shell = V3.sandTray.makeShell(t);
+      if (shell) r.shells.add(shell);
+    }
+    r.holder.updateWorldMatrix(true, true);
+  }
+
   function sync(S) {
-    const defs = geometry()?.defs || [], placements = V3.game?.inventory?.()?.placements, HB = V3.houseBlocks, hidden = HB?.live?.()?.hidden;
+    const defs = geometry()?.defs || [], inventory = V3.game?.inventory?.(), placements = inventory?.placements;
+    const HB = V3.houseBlocks, hidden = HB?.live?.()?.hidden;
+    // The legacy loft-window placement mirrors the first item. Never draw it twice.
+    const sill = V3.sandTray?.sillModel && inventory?.sill;
     for (const [id, r] of S.shown) {
       const def = defs.find((d) => d.id === id), p = placements?.[id];
-      if (!def || r.def !== def || p?.id !== r.id || p.kind !== r.kind || p.uid !== r.uid) { remove(r.holder); S.shown.delete(id); }
+      const same = id === SILL.id && sill ? r.shells : p && !r.shells && p.id === r.id && p.kind === r.kind && p.uid === r.uid;
+      if (!def || r.def !== def || !same) { remove(r.holder); S.shown.delete(id); }
     }
     for (const def of defs) {
       const p = placements?.[def.id];
-      if (!p || !V3.shells?.has(p.kind)) continue;
       let r = S.shown.get(def.id);
-      if (!r) {
-        const f = V3.game?.inventory?.()?.found?.[p.kind], inst = p.uid && f && Array.isArray(f.items) ? f.items.find((it) => it.uid === p.uid) : null;
+      if (def.id === SILL.id && sill) {
+        if (!r) S.shown.set(def.id, r = mountSill(S.groups[def.layer], def));
+        syncSill(r, sill);
+      } else if (!r) {
+        if (!p || !V3.shells?.has(p.kind)) continue;
+        const f = inventory?.found?.[p.kind], inst = p.uid && f && Array.isArray(f.items) ? f.items.find((it) => it.uid === p.uid) : null;
         r = { def, id: p.id, kind: p.kind, uid: p.uid, holder: mount(S.groups[def.layer], def, p.kind, inst) };
         S.shown.set(def.id, r);
       }
@@ -236,6 +277,7 @@
 
   V3.shellDecor = {
     gardenSill: () => geometry()?.garden || null,
+    shellSill: () => geometry()?.defs.find((def) => def.id === SILL.id) || null,
     slots: () => (geometry()?.defs || []).map(({ id, label, floor, position, approach }) => ({ id, label, floor: !!floor, position: position.slice(), approach: approach.slice() })),
     objects() {
       const S = active, current = V3.models?.current?.();

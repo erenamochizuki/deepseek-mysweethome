@@ -12,7 +12,7 @@ v2 给收藏加了这些东西：
 - **每一枚贝壳独立**：有尺寸（mm）和花纹，还有大金冠 / 小金冠；
 - **贝币**：清理垃圾、卖藏品可以得到贝币，买零食要花贝币；
 - **零食**：小店共 32 款，按新鲜水果、咸点与轻食、甜点、饮品分架，每架 8 款。分类不改变消费规则：盒装、袋装按份吃，杯装或瓶装分三口（或三勺），吃喝完留下空容器。详见[货架盘点和补货清单](SHOP-MENU.md)；
-- **沙盘展示盒**：可以自由摆放贝壳。
+- **沙盘展示盒和阁楼窗台**都能摆放、旋转和翻转贝壳。
 
 旧版（v1）服务端只存「每种几枚」，并且会拒绝不认识的字段。新页面遇到旧服务端时会这样降级，不会坏，但新功能用不了：
 
@@ -20,7 +20,7 @@ v2 给收藏加了这些东西：
 | --- | --- |
 | 读回 v1 存档 | 页面把它当成 v2 显示。旧贝壳按「种类 + 序号」固定生成尺寸，都是原色，不会出王冠 |
 | 捡贝壳 | collect 照 v1 的格式发。新捡到的贝壳尺寸和花纹会丢，显示时由 uid 推出来 |
-| 卖、买、吃零食、沙盘 | 直接提示「小屋服务还是旧版存档」，请求根本不会发出去 |
+| 卖、买、吃零食、沙盘、窗台多枚摆放 | 直接提示「小屋服务还是旧版存档」，请求根本不会发出去 |
 
 ## 2. 最省事的做法：直接用页面的规则模块
 
@@ -88,6 +88,7 @@ inventory = {
   coins,
   snacks: [{ uid, sku, left, at }],
   tray: { rev, items: [{ uid, x, z, ry, flip? }] },
+  sill: { rev, items: [{ uid, x, z, ry, flip? }] },
   chimes: { door: { rev, bar, strands }, window: { rev, bar, strands } },
   garden: { seeds: { [kind]: n }, seen: [kind], bloomed: { [kind]: firstBloomAt }, zone?,
     pot: null | { kind, plantedAt, watered: ['YYYY-MM-DD'], harvested, harvestCount, by: ['player' | 'girl'] } },
@@ -106,6 +107,7 @@ inventory = {
 | `placements[].uid` | 摆出去的是哪一枚。阁楼的贝壳展示位 `loft-window` 在西窗。朝海小窗上方的风铃用 `chimes.window` 保存，窗台留给花盆。 |
 | `snacks[].left` | 盒、袋还剩几份；杯、瓶还剩几口（满 3 → 中 2 → 低 1 → 空 0） |
 | `tray` | 沙盘，单位厘米，原点在沙盘中心。内框 90 × 60（规则里的 `TRAY`），最多 80 枚。`ry` 是弧度 |
+| `sill` | 阁楼西窗，94 × 36 厘米，最多 10 枚。坐标和角度沿用沙盘格式。第一枚同时记录在 `placements['loft-window']`，只占一枚库存。旧档中该位置的贝壳移到窗台中心，原有花纹与大小不变。 |
 | `chimes` | 门铃 5 串，每串最多 5 枚、80 cm。窗铃 3 串，每串最多 4 枚、45 cm。每串按从上到下存 `[{uid, gap}]`，`gap` 为上方线长（整厘米 2–12），总长包含藏品最长边。`bar` 为 `driftwood`。每个位置独立计 `rev`，旧档和备份缺少 `chimes` 时补两套空设计。 |
 | `shore.observed` / `shore.forms` | 观察册按鱼种计数；有多种花色的鱼额外记录已经见过的花色。旧档只记鱼种时视为见过原色 `base`。花色由当班时段和鱼种共同决定，不由客户端指定 |
 | `shore.fish[].form` | 鱼缸住户的花色；省略表示原色。搬缸、收缸、刷新和导入备份都不会重抽 |
@@ -137,6 +139,7 @@ inventory = {
 | `buy` | `sku, qty`（1–20） | `{ cost, bought: [uid] }` | 每件 uid 为 `<op id>:<序号>`，`left` = 目录里的份数 |
 | `consume` | `uid, by` | `{ sku, left, emptied }` | `left - 1`。到 0 就移除；杯装的空杯会让 `trash` +1（`emptied: true`） |
 | `tray_set` | `base, items[], by`，可选 `via` | `{ trayRev }` | 整盘替换。`base` 必须等于当前 `tray.rev`，否则报 409 `tray_changed`。`via` = 对话会话 id（小鲸鱼通过对话工具摆放时带上），只用来记录 |
+| `sill_set` | `base, items[], by`，可选 `via` | `{ sillRev }` | 整组保存窗台。以 `sill.rev` 校验版本，空列表表示收回全部。旧命令 `place` 仍可在空窗台摆上一枚，`return` 只收回第一枚，两者都更新 `sill.rev`。 |
 | `chime_set` | `slot, base, bar, strands, by`，可选 `via` | `{ slot, chimeRev }` | `slot` 取 `door` 或 `window`。整套替换指定位置，`base` 校验该位置的版本。`via` 可记录会话。全部留空即取下，藏品的尺寸和花纹保留。 |
 | `shore_inspect` | `epoch, kind` | `{ kind }` 或无变化 | 网圈里的鱼或打招呼的海豚已经看清，记录当班个体的花色、体长和纹样。关闭窗口仍保留观察，可以继续选择放归或入缸。 |
 | `shore_catch` | `epoch, berth`，可选 `kind` | `{ kind }` | 每五分钟最多确认一尾浅海鱼；提供的种类须与当班相符。`berth: null` 只观察放回，否则须是当前缸位并有空位 |
@@ -150,7 +153,7 @@ v2 新增的错误码都是 409：
 
 | 错误码 | 什么时候出现 |
 | --- | --- |
-| `in_use` | 这一枚已在摆件位、沙盘、风铃或寄居蟹身上。卖出、展出、借出和挂上另一处风铃都检查同一份占用记录 |
+| `in_use` | 这一枚已在摆件位、窗台、沙盘、风铃或寄居蟹身上。卖出、展出、借出和挂上另一处风铃都检查同一份占用记录 |
 | `chime_changed` | 指定位置刚被别处修改，`base` 与它的 `rev` 不同。重新读取存档后再编辑 |
 | `pot_busy` / `pot_empty` | 往已有植物的花盆播种，或在空盆里浇水、收种、清空 |
 | `no_seed` / `not_ready` | 没有对应种子，或还未到可收种的浇水日数 |
@@ -160,6 +163,7 @@ v2 新增的错误码都是 409：
 | `unknown_item` | 目录里没有这个 sku |
 | `snack_gone` | 这件零食已经吃完了 |
 | `tray_changed` | 沙盘被别处改过，`base` 对不上 |
+| `sill_changed` | 窗台已有更新，重新读取存档后再摆放 |
 | `id_reused` | 同一个 id 配了不同的内容 |
 | `inventory_limit` | 超出存档上限 |
 

@@ -72,6 +72,7 @@
     const s = r.state;
     if (r.kind === 'tv') return s.on ? CHANNELS[s.channel] + (s.channel === 2 && V3.shore ? ' · ' + V3.shore.bulletin() : '') : '电视关着';
     if (r.kind === 'cooker') return (s.phase === 'cooking' ? '正在煮饭 · 还要 ' + Math.ceil(s.remaining) + ' 秒' : s.phase === 'ready' ? '饭煮好了，正在保温' : '待机') + (s.bowl ? ' · 碗里有饭' : ' · 碗是空的')
+      + (V3.cabinLife?.mealTitle ? ' · 本餐 ' + V3.cabinLife.mealTitle : '')
       + (mealOf(r) ? (meal.picked ? V3.characterText(' · 小鲸鱼正在吃饭') : V3.characterText(' · 小鲸鱼正去盛饭')) : '');
     if (r.kind === 'rocker') return r.sitting ? '坐着摇一会儿，再点椅子可以起身' : r.walking ? '正在走向摇椅' : V3.characterText('邀请小鲸鱼坐一会儿');
     if (r.kind === 'telescope') {
@@ -92,9 +93,10 @@
     if (r.kind === 'tv') { button(r.state.on ? '关电视' : '开电视', 'toggle'); button('换台', 'next'); }
     if (r.kind === 'cooker') {
       // While she is on her way or eating, the two meal buttons wait for her; rice that is ready can be eaten in one press.
-      const s = r.state, busy = mealOf(r);
+      const s = r.state, busy = mealOf(r) || !!V3.cabinLife?.mealTitle;
       button('煮一锅饭', 'cook', s.phase !== 'idle'); button('盛到碗里', 'serve', busy || s.phase !== 'ready' || s.bowl); button('吃饭', 'eat', busy || (!s.bowl && s.phase !== 'ready'));
       if (s.phase === 'cooking') button('停止煮饭', 'cancel');
+      if (V3.cabinLife) controls.append(U.el('button', { type:'button', onclick:()=>{ close(); V3.cabinLife.open('kitchen'); } }, '查看菜单'));
     }
     if (r.kind === 'rocker') button(r.sitting || r.walking ? '起来 / 取消' : '坐一会儿', 'sit');
     // 2026-11-15：白天/阴天也能按下去，按下后由 telescope() 告诉她「等天黑、天晴了再来」
@@ -375,7 +377,7 @@
     (b && b.kind !== 'sleep' ? speak : respond)(text);
   }
   // 等她在选中的望远镜旁坐稳，才进入星图。
-  // 她在忙正事（吃饭、回消息……）、睡着、走不过去：说一句原因，不打断她
+  // 吃饭、睡着、走不过去时会说一句原因。回消息可以被观星邀请打断。
   const GAZE_WHY = { busy: '小鲸鱼正忙着，等她停下来再叫她一起看。', daytime: '现在看不到星星，等天黑、天晴了再来。', unreachable: '小鲸鱼走不到望远镜那边。',
     blocked: '小鲸鱼现在不方便过来。', 'missing-furniture': '找不到望远镜。', 'seating-unavailable': '小鲸鱼现在没法在望远镜边坐下。' };
   let pendingScope = null;

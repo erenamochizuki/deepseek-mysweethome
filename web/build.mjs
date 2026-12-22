@@ -153,7 +153,7 @@ export async function buildRules() {
   const code = fs.readFileSync(path.join(SRC, '58-inventory-rules.js'), 'utf8');
   const err = syntaxCheck('58-inventory-rules.js', code);
   if (err) throw new Error(err);
-  const names = ['VERSION', 'FORMAT', 'FORMAT_V1', 'TRAY', 'CHIME_SLOTS', 'decoratable', 'chimeable', 'PATTERNS', 'PRICE', 'TRASH_COIN', 'CROWN', 'InventoryError', 'catalogFrom', 'sizeRange',
+  const names = ['VERSION', 'FORMAT', 'FORMAT_V1', 'TRAY', 'SILL', 'clampDisplay', 'CHIME_SLOTS', 'decoratable', 'chimeable', 'PATTERNS', 'PRICE', 'TRASH_COIN', 'CROWN', 'InventoryError', 'catalogFrom', 'sizeRange',
     'sizeT', 'crown', 'rollSize', 'rollPattern', 'seededTraits', 'parseInventory', 'parseCommand', 'apply', 'parseState', 'freshState',
     'usedUids', 'available', 'isEmpty', 'isV1', 'exportData', 'isBackup', 'gardenZone', 'gardenDay', 'gardenStage', 'gardenReady', 'GARDEN_DAYS'];
   const out = [

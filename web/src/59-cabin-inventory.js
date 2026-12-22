@@ -7,7 +7,7 @@
 (function (V3) {
   'use strict';
   const PATH = '/api/cabin/inventory', LOCAL_KEY = 'v3.inventory', SEEN_KEEP = 400;
-  const V2_OPS = new Set(['sell', 'buy', 'consume', 'tray_set', 'chime_set']);
+  const V2_OPS = new Set(['sell', 'buy', 'consume', 'tray_set', 'sill_set', 'chime_set']);
   const id = (prefix) => prefix + '-' + (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function'
     ? globalThis.crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2));
   const remote = () => !!V3.cabinProgress || window.__CABIN_LOCAL_INVENTORY === true ||
@@ -27,6 +27,7 @@
   };
   const messages = {
     chime_changed: '另一页刚改过这串风铃，请按最新的样子重新选择',
+    sill_changed: '窗台刚被改过，请按最新的样子重新摆放',
     pot_empty: '花盆里还没有种子', pot_busy: '花盆里已经种了一棵', no_seed: '手里没有这种种子了',
     not_ready: '还没到收种的时候', day_changed: '小屋已经换日，请重新浇水',
     tank_too_small:'小海豚只能住在潮湾超级大缸里',
@@ -71,6 +72,14 @@
   }
 
   // ---- 本机服务 ----
+  // 向尚不支持多枚窗台的服务迁移时，旧摆件位只能完整表达居中的一枚。
+  function compatibleSill(inv) {
+    if (!client.remote || !inv.sill || (!client.serverV1 && client.data?.inventory?.sill)) return inv;
+    const { sill, ...older } = inv, first = sill.items?.[0];
+    if (!Array.isArray(sill.items) || sill.items.length > 1 || first?.uid !== inv.placements?.['loft-window']?.uid ||
+        first?.x || first?.z || first?.ry || first?.flip) return null;
+    return older;
+  }
   // 旧版服务端只认 v1 的字段：collect 去掉尺寸 / 花纹，摆放去掉 uid
   function forV1(op) {
     if (!op || !client.serverV1) return op;
@@ -149,7 +158,8 @@
   }
   let lockDatabase;
   function locked(work) {
-    if (globalThis.navigator?.locks?.request) return navigator.locks.request(LOCAL_KEY, work);
+    // 同步抛出的版本冲突也用 Promise 交还给 Web Locks，确保后一次保存能拿到锁。
+    if (globalThis.navigator?.locks?.request) return navigator.locks.request(LOCAL_KEY, async () => work());
     if (!window.indexedDB) return work();
     lockDatabase ||= new Promise((resolve, reject) => {
       const opening = window.indexedDB.open(LOCAL_KEY + '.locks', 1);
@@ -187,7 +197,9 @@
             localStorage.getItem(LOCAL_KEY) !== null) {
           const local = localLoad();
           if (local.initialized || local.rev > 0 || !rules().isEmpty(local.inventory)) {
-            await request({ op: 'restore', id: 'legacy-v2-browser', rev: 0, inventory: local.inventory });
+            const inventory = compatibleSill(local.inventory);
+            if (!inventory) throw new Error(OLD_SERVER);
+            await request({ op: 'restore', id: 'legacy-v2-browser', rev: 0, inventory });
           }
         }
         if (!migrationDone && !client.data.initialized && Object.keys(legacyFound || {}).length) {
@@ -217,6 +229,7 @@
   };
   client.perform = async (op) => {
     if (!client.ready) return { ok: false, error: client.error || '小屋存档还在加载' };
+    if (op.op === 'sill_set' && !client.canSill()) return { ok: false, error: OLD_SERVER, code: 'old_server' };
     if (op.op === 'chime_set' && !client.canChime()) return { ok: false, error: OLD_SERVER, code: 'old_server' };
     if ((op.op.startsWith('garden_') || op.op === 'collect' && op.category === 'seed') && !client.canGarden()) return { ok: false, error: OLD_SERVER, code: 'old_server' };
     if (op.op.startsWith('shore_') && !client.canShore()) return { ok: false, error: OLD_SERVER, code: 'old_server' };
@@ -253,7 +266,8 @@
     await boot;
     return locked(() => {
       const R = rules(), s = localLoad();
-      s.inventory = R.parseInventory({ ...s.inventory, found, placements: {}, chimes: R.emptyChimes(), shore: { ...s.inventory.shore, loan: null }, tray: { rev: s.inventory.tray.rev + 1, items: [] } }, { catalog: catalog() });
+      s.inventory = R.parseInventory({ ...s.inventory, found, placements: {}, chimes: R.emptyChimes(), shore: { ...s.inventory.shore, loan: null },
+        tray: { rev: s.inventory.tray.rev + 1, items: [] }, sill: { rev: s.inventory.sill.rev + 1, items: [] } }, { catalog: catalog() });
       s.initialized = true; s.rev++; localSave(s); apply(clone(snapshot(s))); return true;
     });
   };
@@ -268,6 +282,7 @@
   };
   // 一种贝壳现在能用的那几枚（没摆出去、没放进沙盘）
   client.canShore = () => client.ready && !client.serverV1 && !!client.data?.inventory?.shore;
+  client.canSill = () => client.ready && !client.serverV1 && !!client.data?.inventory?.sill;
   client.canChime = () => client.ready && !client.serverV1 && !!client.data?.inventory?.chimes;
   client.setChime = (slot, design, by = 'player', via) => client.perform({ op: 'chime_set', id: id('chime'), slot, base: design.rev,
     bar: design.bar, strands: design.strands, by, ...(via === undefined ? {} : { via }) });
@@ -293,7 +308,8 @@
   }
   client.restore = (backup) => {
     if (!rules().isBackup(backup) || !client.data) return Promise.resolve({ ok: false, error: '不是小屋收藏备份' });
-    let inventory = backup.inventory;
+    let inventory = compatibleSill(backup.inventory);
+    if (!inventory) return Promise.resolve({ ok: false, error: OLD_SERVER, code: 'old_server' });
     if (client.remote && !client.canChime() && inventory.chimes) {
       if (Object.values(inventory.chimes).some(c => c?.strands?.some(row => row.length))) return Promise.resolve({ ok: false, error: OLD_SERVER, code: 'old_server' });
       const { chimes, ...older } = inventory; inventory = older;

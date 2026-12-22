@@ -1,0 +1,13 @@
+.chime-drawer { display: grid; gap: 6px; padding: 8px 12px; min-width: 0; }
+.chime-kinds, .chime-items { min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.chime-kinds { display: flex; align-items: center; gap: 6px; padding-bottom: 3px; }
+.chime-kind { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #c7d9d6; border-radius: 14px; background: white; color: #37575a; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.chime-kind[aria-pressed="true"] { color: white; border-color: #21665e; background: #21665e; }
+.chime-kind img { width: 30px; height: 30px; object-fit: contain; flex: none; pointer-events: none; }
+.chime-stock { font-size: 11px; font-variant-numeric: tabular-nums; }
+.chime-items { display: flex; gap: 4px; }
+.chime-pick { position: relative; flex: none; width: 72px; display: grid; justify-items: center; padding: 4px; margin-top: 3px; border: 1px solid #d3e0de; border-radius: 6px; background: white; color: #344e59; font: inherit; font-size: 12px; cursor: grab; touch-action: pan-x; user-select: none; }
+.chime-pick img { width: 42px; height: 42px; pointer-events: none; }
+.chime-pick .col-crown { position: absolute; right: 2px; top: 3px; }
+.chime-kind:hover, .chime-pick:hover { border-color: #21665e; }
+.chime-kind:focus-visible, .chime-pick:focus-visible { outline: 2px solid #d7a342; outline-offset: -3px; }

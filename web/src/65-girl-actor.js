@@ -647,11 +647,12 @@
   }
   function startWater(sighting = null) {
     const actor = A, track = V3.shallows?.track();
-    const interruptLeisure = !!(sighting && actor?.behavior?.leisure);
-    if (!actor || !track || V3.shallows.closed() || actor.waterTrip || HOLD || (actor.seated && !interruptLeisure) || actor.shelter || actor.manual || actor.attentionUntil > actor.clock || actor.mode === 'pick' || actor.task || actor.behavior && !actor.behavior.leisure) return false;
+    const replying = actor?.behavior?.kind === 'reply_private';
+    const interruptSeat = replying || !!(sighting && actor?.behavior?.leisure);
+    if (!actor || !track || V3.shallows.closed() || actor.waterTrip || HOLD || (actor.seated && !interruptSeat) || actor.shelter || actor.manual || actor.attentionUntil > actor.clock || actor.mode === 'pick' || actor.task || actor.behavior && !actor.behavior.leisure && !replying) return false;
     const [shoreX, shoreZ] = track.shore;
     // A seated leisure returns to its saved standing point when cancelled; plan the route from there.
-    const from = interruptLeisure && actor.seated ? actor.seated.back : [actor.x, actor.y, actor.z];
+    const from = interruptSeat && actor.seated ? actor.seated.back : [actor.x, actor.y, actor.z];
     const path = routeFrom(from, shoreX, shoreZ);
     if (!path || !walkable(shoreX, shoreZ)) return false;
     if (actor.behavior) cancelBehavior('swim');
@@ -736,9 +737,9 @@
     a.lastPoke = a.clock; a.pokes++;
     if (sleepy) a.sleepyUntil = a.clock + 20;
     const text = line(sleepy ? (again ? 'pokeSleepy' : 'pokeAsleep') : again ? 'pokeAgain' : 'poke');
-    // 和喂零食一样：她正坐着 / 正在做事时，戳一下只冒一句话，不打断当前动作（睡觉除外，戳醒要真醒）。
+    // 戳一下能叫醒她，也能打断回消息。其他坐姿和动作只冒一句话。
     const b = a.behavior;
-    if ((a.seated || b) && !a.lying && !(b && b.kind === 'sleep') && !sleepy) {
+    if ((a.seated || b) && !a.lying && b?.kind !== 'sleep' && b?.kind !== 'reply_private' && !sleepy) {
       say(text, again ? 'happy' : 'surprise');
       a.chatT = Math.max(a.chatT, 3);
       V3.emit('actor:poke', { text, count: a.pokes });
@@ -759,8 +760,9 @@
     const b = a.behavior;
     if (a.lying || a.shelter || (REST && !opts.force)) return false;
     if (b && (b.kind === 'sleep' || b.kind === 'eat')) return false;
-    // 正赶去做一件事（还没坐下）：不打断她；等她坐下/做完再喂。
-    if (b && !a.seated) return false;
+    // 回消息随时给零食让路。赶去做其他事时，等她坐下或做完再喂。
+    if (b?.kind === 'reply_private') cancelBehavior('preempted');
+    else if (b && !a.seated) return false;
     const seconds = U.clamp(Number(opts.seconds) || 3.2, 1.5, 8);
     // 坐着（或在做一件坐着的事）：不打断当前动作，就地吃。
     if (a.seated) {
@@ -819,7 +821,7 @@
   // A single host-driven behavior owns navigation, seating, and clips until completion or interruption.
   // run：赶着去，路上跑（吃饭、回消息；别的行为 opts.run === true 时也跑——你叫她过去的）。
   // leisure（2026-11-14）：空闲时自己找的消遣——看书 read、看电视 watch_tv（坐到朝着电视的沙发上，没有沙发坐在电视前的地板上）、
-  //   翻相册 album（坐在相册矮桌旁的地板上）、坐在门口台阶上看海 sea。它们给别的事让路：正事（吃饭、回消息、写日记、画画、睡觉）
+  //   翻相册 album（坐在相册矮桌旁的地板上）、坐在门口台阶上看海 sea。它们给别的事让路：正事（吃饭、写日记、画画、睡觉）
   //   随时可以顶掉正在进行的消遣（'cancelled'，reason 'preempted'）；沙滩上的东西等够了，她自己放下消遣去收拾（reason 'collect'）；
   //   你点了电视 / 相册 / 书架（opts.interrupt + together）她跑过来一起看：正在看别的就换过来，已经在看同一样就接着看、算陪你。
   //   opts.while（函数）：返回 false 就结束（面板关了、电视关了）；opts.near [x, y, z]：有好几件时去离这一点最近的那件。
@@ -858,8 +860,7 @@
   };
   // opts.hold：做完以后坐着等，host 说结束才起身（书桌前的三样；消遣是陪你看的时候）
   const HOLDABLE = { reply_private: 1, write_diary: 1, draw: 1, read: 1, watch_tv: 1, album: 1, stargaze: 1 };
-  // 看星星（2026-11-14）：只在夜里（天黑：V3.env 的 night > 0.6），下雨、下雪、打雷看不到。阁楼的望远镜：镜筒沿方块模型的 z，物镜（大头）
-  // 朝家具正面、往上斜，目镜（小头）在背面 0.3 m、离地约 0.6 m。她站在背面、面朝正面，用 MC 的蹲下动作（main:sneaking）凑到目镜上
+  // 自己看星星时检查夜空亮度和天气。一起看时按星图的可见条件判断，坐在望远镜背面朝向镜筒。
   function starry() {
     const st = V3.env && V3.env.state, w = wxRead();
     const night = st ? +(st.stars != null ? st.stars : st.night) || 0 : 0;
@@ -997,7 +998,8 @@
     }
   }
   function behaviorPlan(kind, opts) {
-    const a = A, n = nav(), interrupt = !!(opts && opts.interrupt === true);
+    opts ??= {};
+    const a = A, n = nav(), interrupt = opts.interrupt === true;
     const ownerVisualVisit = (kind === 'watch_tank' || kind === 'stargaze') && interrupt && opts.preempt === true;
     // A route that cannot be planned from mid-stride is reported as busy (ask again), not as an unreachable kitchen.
     const stroll = !!(interrupt && a && a.mode === 'walk' && a.why === 'wander' && !a.task);
@@ -1008,7 +1010,10 @@
     if (!a) return fail('actor-not-ready');
     if (a.waterTrip) return fail('busy');
     const spec = BEHAVIORS[kind], cur = a.behavior, curLeisure = !!cur?.leisure;
-    if (kind === 'garden_water' && (cur || a.sweep || a.manual || REST)) return fail('busy');
+    // 回消息只在空闲时演，任何可执行的新动作都能接手。先确认路线，再起身或停下。
+    const replying = cur?.kind === 'reply_private';
+    if (kind === 'reply_private' && (cur || REST || stateName() !== 'idle' || sweepDue())) return fail('busy');
+    if (kind === 'garden_water' && ((cur && !replying) || a.sweep || a.manual || REST)) return fail('busy');
     // Bed is the best shelter there is: a storm does not keep her from going to sleep (from the porch edge she first has to be seated there).
     const bedtime = kind === 'sleep', sheltered = bedtime && !!a.shelter && a.shelter.sub === 'wait' && a.poseCur === 'huddle';
     if (blockedBehavior() || (!bedtime && (a.shelter || a.storm)) || (bedtime && a.shelter && !sheltered)) return fail('blocked');
@@ -1016,7 +1021,7 @@
     const otherScope = kind === 'stargaze' && cur?.kind === kind && opts.telescopeKey && opts.telescopeKey !== cur.target.key;
     if (curLeisure && cur.kind === kind && interrupt && !otherScope && kind !== 'draw') return { available: true, join: true };
     // 正在进行的消遣让路：来的是正事，或者是你叫她去看别的
-    const yields = (curLeisure || cur?.kind === 'garden_water') && (cur.kind !== kind || otherScope) && (!spec.leisure || interrupt);
+    const yields = replying || ((curLeisure || cur?.kind === 'garden_water') && (cur.kind !== kind || otherScope) && (!spec.leisure || interrupt));
     const moving = a.mode === 'idle' || stroll || sweeping || (yields && a.mode === 'walk' && a.why === 'behavior');
     if (V3.shellControls?.busy || (ownerVisualVisit && a.mode === 'pick' && a.sub === 'saving')) return fail('busy');
     if (!ownerVisualVisit && ((cur && !yields) || !moving || (a.sweep && !sweeping) || (a.seated && !yields)
@@ -1285,8 +1290,8 @@
       if(target.outdoor && (a.storm || wetNow()))return cancelBehavior('weather');
       if(b.phase==='action')a.lookTo=.21*Math.sin((a.clock-b.actionStart)*.68);
     }
-    // 她自己找的消遣（不是陪你看的）：沙滩上的东西等够了，放下去收拾（brain 下一拍进入收拾状态）
-    if ((b.leisure && !b.together || b.kind === 'garden_water') && sweepDue()) return cancelBehavior('collect');
+    // 自己找的消遣、浇水和回消息都给到点的沙滩收拾让路。
+    if ((b.leisure && !b.together || b.kind === 'garden_water' || b.kind === 'reply_private') && sweepDue()) return cancelBehavior('collect');
     // opts.while：陪你看的那样东西关掉了（相册面板、电视）→ 已经坐下看了一会儿算看完，还在路上就不去了
     if (b.while && !(b.phase === 'action' && a.clock - b.actionStart < 2)) {
       let on = true;
@@ -1328,7 +1333,8 @@
       V3.emit('actor:meal', { step: 'pickup', at: Date.now() });   // the cooker (69-furniture-play) fills the bowl at this moment
       if (a.behavior !== b) return;
       const fp = V3.furniturePlay;   // only announce cooked rice when a cooker really has some
-      say(fp && fp.hasRice && fp.hasRice() ? '饭好了，盛一碗。' : '拿上碗筷，吃点东西。', 'happy');
+      const mealTitle = V3.cabinLife?.mealTitle;
+      say(mealTitle ? mealTitle + '做好啦，端上桌。' : fp && fp.hasRice && fp.hasRice() ? '饭好了，盛一碗。' : '拿上碗筷，吃点东西。', 'happy');
     } else if (b.phase === 'pickup' && a.clock >= b.next) {
       const route = approach(b.chair, actorNavPos(a), true);
       if (route) behaviorGo(b, route, 'to_chair'); else cancelBehavior('unreachable');

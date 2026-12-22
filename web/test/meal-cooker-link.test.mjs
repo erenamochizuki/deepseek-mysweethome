@@ -210,6 +210,9 @@ test('interrupted meals lose nothing: before the pickup the rice stays in the po
   c.until(() => a.behavior?.phase === 'pickup');
   assert.deepEqual(c.cooker(), SERVED);
   assert.ok(a.poke(), 'the player pokes her at the counter');
+  assert.equal(a.behavior?.kind, 'eat', 'poking leaves the meal in progress');
+  assert.equal(a.startBehavior('reply_private', { interrupt: true }), false, 'a reply cannot interrupt a meal');
+  assert.equal(a.cancelBehavior('test'), true, 'explicitly interrupt after pickup');
   assert.equal(a.behavior, null);
   assert.deepEqual(phases(c.events), ['started', 'cancelled', 'started', 'cancelled']);
   assert.deepEqual(c.cooker(), SERVED, 'cancelled after the pickup: the bowl stays served');
