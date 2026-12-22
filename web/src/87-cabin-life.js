@@ -45,6 +45,10 @@
       const meal=life.task;
       return meal?.kind==='meal' ? Array.from(meal.title || '').slice(0,24).join('') : '';
     },
+    get mealRecipeId(){
+      const meal=life.task;
+      return meal?.kind==='meal' ? String(meal.recipeId || '') : '';
+    },
     history:before => request('?' + new URLSearchParams({before})),
     book:(id,offset) => request('/book?' + new URLSearchParams({id,offset})),
     art:id => path+'/art?'+new URLSearchParams({id}),
@@ -98,7 +102,7 @@
       if (!['busy','blocked','actor-not-ready'].includes(can.reason)) finish(task, false);
       return;
     }
-    if (actorKind === 'eat' && V3.furniturePlay?.mealReady && !V3.furniturePlay.mealReady()) return;
+    if (actorKind === 'eat' && life.mealRecipeId !== 'house-dumpling' && V3.furniturePlay?.mealReady && !V3.furniturePlay.mealReady()) return;
     launching={...task,actorKind};
     try {
       if (!actor.startBehavior(actorKind,opts)) finish(task,false);
