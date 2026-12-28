@@ -271,26 +271,52 @@
         d.root.name = 'furniture-play:bowl'; d.root.visible = false; d.root.userData.noPick = true;
         for (const m of d.meshes) { m.userData.noPick = true; m.userData.layer = 'site'; m.raycast = () => {}; m.castShadow = true; m.receiveShadow = true; }
         me.root.add(d.root);
-        const dumplings = V3.pantryModels?.build?.('dumpling_meal') || null;
-        if (dumplings) {
-          dumplings.name = 'furniture-play:dumpling-meal'; dumplings.visible = false;
-          dumplings.position.y = 6 / 128; dumplings.scale.setScalar(2.2);
-          dumplings.userData.noPick = true; dumplings.raycast = () => {};
-          d.root.add(dumplings);
-        }
-        me.bowl = { root: d.root, meshes: d.meshes, materials: d.materials, dumplings, cooker: null, mode: 0, k: 1, active: false,
+        me.bowl = { root: d.root, meshes: d.meshes, materials: d.materials, filling: null, cooker: null, mode: 0, k: 1, active: false,
           spot: new THREE.Vector3(), from: new THREE.Vector3(), at: new THREE.Vector3() };
       }
     } catch (e) { V3.err('furniture-play bowl: ' + (e && e.stack || e)); }
     return me.bowl;
   }
+  const mealKind = id => /^house-(dumpling|morning|soup|oyako|tomato)$/.exec(id)?.[1] || 'other';
+  function mealFilling(kind) {
+    const food = V3.pantryModels?.build?.(kind + '_meal');
+    if (food) {
+      food.name = 'furniture-play:' + kind + '-meal';
+      food.position.y = 6 / 128; food.scale.setScalar(2.2);
+      food.userData.noPick = true; food.raycast = () => {};
+    }
+    return food;
+  }
+  F.mealIcon = (recipeId, size = 96) => {
+    const kind = recipeId ? mealKind(recipeId) : 'rice';
+    return V3.shellIcons?.get('meal:' + kind, {
+      size, view: { az: .4, el: .85 },
+      build: () => {
+        // 只借用碗的几何和材质，离屏渲染不会移动场景里的碗。
+        const bowl = bowlMake(live);
+        if (!bowl) return null;
+        const copy = bowl.root.clone();
+        copy.visible = true;
+        copy.position.set(0, 0, 0);
+        copy.traverse(o => {
+          if (o.name === 'vox:rice' || o.name === 'rice') o.visible = kind === 'rice';
+          if (o.name === bowl.filling?.name) o.visible = false;
+        });
+        if (recipeId) copy.add(mealFilling(kind));
+        return copy;
+      },
+    });
+  };
+  function showMeal(title, recipeId) {
+    V3.hud?.foodToast?.('吃了' + title, () => F.mealIcon(recipeId));
+  }
   function bowlSync(me, dt) {
     const a = V3.actor, link = meal && meal.owner === me && meal.picked ? meal : null;
     let r = link && link.key ? me.items.get(link.key) : null, b = me.bowl || null, mode = 0;
-    const dumplingMeal = link?.recipeId === 'house-dumpling';
-    if (link && a && a.mealBowl && (dumplingMeal || (r && r.home && r.state.bowl)) && (b = bowlMake(me))) mode = a.mealBowl(b.spot);
+    const separate = !!link?.recipeId;
+    if (link && a && a.mealBowl && (separate || (r && r.home && r.state.bowl)) && (b = bowlMake(me))) mode = a.mealBowl(b.spot);
     if (!b) return;
-    if (!mode || dumplingMeal) r = null;
+    if (!mode || separate) r = null;
     const was = b.cooker;
     if (was !== r) {
       b.cooker = r;
@@ -298,8 +324,15 @@
       if (r) dishesShow(r, false);
     }
     b.active = !!mode;
-    b.root.traverse(o => { if (o.name === 'vox:rice' || o.name === 'rice') o.visible = !dumplingMeal; });
-    if (b.dumplings) b.dumplings.visible = !!mode && dumplingMeal;
+    b.root.traverse(o => { if (o.name === 'vox:rice' || o.name === 'rice') o.visible = !separate; });
+    if(mode && separate && b.recipeId!==link.recipeId){
+      b.filling?.removeFromParent();
+      b.recipeId=link.recipeId;
+      const kind=mealKind(link.recipeId);
+      b.filling=mealFilling(kind);
+      if(b.filling)b.root.add(b.filling);
+    }
+    if (b.filling) b.filling.visible = !!mode && separate;
     b.root.visible = !!mode;
     if (!mode) { b.mode = 0; return; }
     if (b.mode !== mode) {
@@ -325,7 +358,9 @@
   function cookerSet(r, action) {
     const was = r.state, s = F.reduce('cooker', was, action);
     if (s.phase === was.phase && s.bowl === was.bowl && s.remaining === was.remaining) return false;
-    r.state = s; cookerDraw(r, live.time); save(); return true;
+    r.state = s; cookerDraw(r, live.time); save();
+    if (action === 'eat') showMeal('白米饭');
+    return true;
   }
   function mealAction(r, action) {
     const s = r.state, ready = s.phase === 'ready';
@@ -341,6 +376,7 @@
     // She cannot act it out (no dining seat, no route, a body that cannot sit, no character at all): the instant change, with the reason.
     const step = action === 'eat' && s.bowl ? 'eat' : 'serve';
     if (!cookerSet(r, step)) return false;
+    if (step === 'eat') V3.emit('game:food', { action:'meal', food:'house-rice' });
     tell(V3.characterText(WHY[why] || '小鲸鱼现在没法自己走过去') + (step === 'serve' ? '，这次先直接盛好。' : '，这次就直接吃完啦。'));
     // With the behaviour API a plain bubble: respond() would hold her attention and make the very next press "busy".
     (a && a.startBehavior ? speak : respond)(step === 'serve' ? '盛好了，小心烫！' : '吃饱啦，谢谢你陪我吃饭。');
@@ -648,8 +684,9 @@
   V3.on('actor:meal', e => {
     if (!live || !live.ready || !e || e.step !== 'pickup') return;
     const lifeTask = V3.cabinLife?.task;
-    if (V3.cabinLife?.mealRecipeId === 'house-dumpling') {
-      meal = { owner: live, key: null, user: false, picked: true, recipeId: 'house-dumpling', title: V3.cabinLife.mealTitle || '水饺', taskId: String(lifeTask?.id || '') };
+    const recipeId=V3.cabinLife?.mealRecipeId;
+    if (recipeId && recipeId!=='house-rice') {
+      meal = { owner: live, key: null, user: false, picked: true, recipeId, title: V3.cabinLife.mealTitle, taskId: String(lifeTask?.id || '') };
       bowlSync(live, 0); drawPanel(true); return;
     }
     let r = meal && meal.owner === live ? live.items.get(meal.key) : null;
@@ -667,15 +704,19 @@
     if (!e || e.kind !== 'eat' || (e.phase !== 'completed' && e.phase !== 'cancelled') || !meal) return;
     const link = meal, r = link.owner === live ? live.items.get(link.key) : null; meal = null;
     if (live) bowlSync(live, 0);
-    if (link.recipeId === 'house-dumpling') {
-      if (e.phase === 'completed' && link.picked) V3.emit?.('game:cabin-event', {
-        type: 'meal_eat', id: link.taskId ? 'meal_eat_' + link.taskId : undefined, at: Date.now(),
-        text: '吃了水饺', detail: { name: '水饺', recipeId: 'house-dumpling', taskId: link.taskId },
-      });
+    if (link.recipeId) {
+      if (e.phase === 'completed' && link.picked) {
+        e.food = mealKind(link.recipeId) === 'other' ? 'custom' : link.recipeId;
+        V3.emit?.('game:cabin-event', {
+          type: 'meal_eat', id: link.taskId ? 'meal_eat_' + link.taskId : undefined, at: Date.now(),
+          text: '吃了'+link.title, detail: { name: link.title, recipeId: link.recipeId, taskId: link.taskId },
+        });
+        showMeal(link.title, link.recipeId);
+      }
       drawPanel(true); return;
     }
     if (!r || r.kind !== 'cooker') return;
-    if (e.phase === 'completed') { if (cookerSet(r, 'eat')) speak(link.user ? '吃饱啦，谢谢你陪我吃饭。' : '吃饱啦。'); }
+    if (e.phase === 'completed') { if (cookerSet(r, 'eat')) { e.food = 'house-rice'; speak(link.user ? '吃饱啦，谢谢你陪我吃饭。' : '吃饱啦。'); } }
     else if (link.user) tell(r.state.bowl ? '这顿饭被打断了，碗里的饭还在，再点「吃饭」就好。' : V3.characterText('小鲸鱼没走到灶台，饭还在锅里，再点一次就好。'));
     drawPanel(true);
   });

@@ -163,5 +163,32 @@
     }
   }
 
+  function bowlMeal(g,kind){
+    const {place,slab,oval,profile,line,leaf}=V3.snackArt;
+    if(kind==='morning'){
+      for(let i=0;i<2;i++){
+        const toast=place(g,0,4*i,0,1,i?.25:-.22);
+        slab(toast,22,19,4,0,3,0xb9672c);
+        slab(toast,19,16,.8,3.8,2,0xffd797);
+      }
+      slab(place(g,1,8.5,-1,1,.55),7,6,1.5,0,1,0xffef95);
+      return;
+    }
+    if(kind==='soup'){
+      profile(g,[[0,12],[3,15],[4,15]],24,0xd79845);
+      for(let z=-8;z<=8;z+=3)
+        line(g,Array.from({length:14},(_,i)=>[i*1.55-10,4.5+.45*Math.cos(i),z+1.6*Math.sin(i+z)]),.65,0xffe5a0);
+      for(const a of [-.7,.2,1.2])leaf(g,-6,5,-5,11,3,a,0x68ac42);
+      return;
+    }
+    oval(g,0,1,0,15,4,15,0xfff6df);
+    for(let i=0;i<11;i++){
+      const a=i*2.4,r=Math.sqrt(i)*3.6;
+      const topping=i%2?0xffc435:kind==='tomato'?0xe44529:kind==='oyako'?0xae5b29:0x6f9f41;
+      oval(g,r*Math.cos(a),5.5-r*.16,r*Math.sin(a),3.9,2.8,3,topping,.2,a,8);
+    }
+    for(const x of [-6,0,6])leaf(g,x,7,-2,5,1.3,x,0x499537);
+  }
   Object.assign(V3.pantryArt.draw,{bread,egg,meat,chicken,beef,fish,shrimp,tofu,dumpling_meal});
+  for(const kind of ['morning','soup','tomato','oyako','other'])V3.pantryArt.draw[kind+'_meal']=g=>bowlMeal(g,kind);
 })(window.V3);

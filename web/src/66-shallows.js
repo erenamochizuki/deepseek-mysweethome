@@ -57,7 +57,6 @@
     return mesh;
   }
   const tankPhotoWidth = 1600, tankPhotoHeight = 900;
-  const tankPhotoMaxLength = 2 * 1024 * 1024;
   async function tankViewImage(actor) {
     const R=V3.R, state=live, renderer=R?.renderer;
     const tank=state?.tank, root=actor.root, pos=actor.pos;
@@ -82,50 +81,12 @@
       const name = [fish.name, fishLabel(fish.kind,fish.form)].filter(Boolean).join(' · ');
       return V3.photoLabels.project(model,cam,name);
     }).filter(Boolean);
-    const raw = captureScene(cam,root,tankPhotoWidth,tankPhotoHeight);
+    const raw = V3.captureScene(cam,root,tankPhotoWidth,tankPhotoHeight);
     if (!raw || !labels.length) return raw;
     try {
       const photo = new Image(); photo.src = raw; await photo.decode();
       return V3.photoLabels.compose(photo, labels, { fish:true });
     } catch (err) { V3.err('fish photo labels: '+err.message); return null; }
-  }
-  function captureScene(cam,root,width,height) {
-    const R=V3.R, renderer=R.renderer;
-    const source = renderer.domElement;
-    if (source.width < 2 || source.height < 2) return null;
-    const size = renderer.getSize(new THREE.Vector2()), dpr = renderer.getPixelRatio();
-    const viewport = renderer.getViewport(new THREE.Vector4()), scissor = renderer.getScissor(new THREE.Vector4());
-    const scissorTest = renderer.getScissorTest();
-    const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
-    const selfLayers = [], liveCameraMask = R.camera.layers.mask;
-    try {
-      // Resize the drawing buffer for a full-resolution photo without changing the canvas layout.
-      renderer.setRenderTarget(null);
-      renderer.setDrawingBufferSize(width, height, 1);
-      renderer.setScissor(0, 0, width, height);
-      renderer.setScissorTest(false);
-      // Only the photo camera excludes the photographer; preserve the scene visibility.
-      R.camera.layers.enable(1);
-      root.traverse(object=>{selfLayers.push([object,object.layers.mask]);object.layers.set(1);});
-      if (R.post) R.post(renderer, R.scene, cam, 0);
-      else renderer.render(R.scene, cam);
-      for (const quality of [.94, .86, .74, .62, .5]) {
-        const image = source.toDataURL('image/jpeg', quality);
-        if (image.length <= tankPhotoMaxLength && image.startsWith('data:image/jpeg;base64,')) return image;
-      }
-      return null;
-    } catch(e) { V3.err('fish tank view: '+(e?.message||e));return null; }
-    finally {
-      for(const [object,mask] of selfLayers)object.layers.mask=mask;
-      R.camera.layers.mask=liveCameraMask;
-      renderer.setRenderTarget(null);
-      renderer.setDrawingBufferSize(size.x, size.y, dpr);
-      renderer.setViewport(viewport);
-      renderer.setScissor(scissor);
-      renderer.setScissorTest(scissorTest);
-      try { R.render(); } catch(e) { V3.err('fish tank view restore: '+(e?.message||e)); }
-      finally { renderer.setRenderTarget(target, face, mip); }
-    }
   }
   V3.cabinTools?.register({
     name:'whale_eye_view', description:'从小鲸鱼此刻眼前拍一张小屋场景。',
@@ -138,7 +99,7 @@
       cam.up.copy(pose.up);
       cam.lookAt(pose.origin.clone().add(pose.forward));
       cam.updateMatrixWorld(true);
-      const image=captureScene(cam,actor.root,768,432);
+      const image=V3.captureScene(cam,actor.root,768,432);
       return image ? {ok:true,image} : {ok:false,error:'capture_failed'};
     }
   });

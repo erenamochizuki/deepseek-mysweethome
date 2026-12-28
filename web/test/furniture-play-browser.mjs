@@ -37,6 +37,10 @@ try{
  assert.ok(await page.evaluate(()=>{let n=0;V3.models.current().root.traverse(o=>{if(o.name!=='vox:rice')return;for(let p=o;p;p=p.parent)if(!p.visible)return;n++;});return n>=2;}),'both bowl and basin rice visibly rendered');
  await page.screenshot({path:path.join(out,'rice-served.png')});await page.click('[data-action="eat"]');
  assert.equal(await page.evaluate(k=>V3.furniturePlay.state().items.find(r=>r.key===k).state.bowl,cooker),false);
+ const riceIcon=await page.$eval('.hud-food img',async img=>{
+   await img.decode();return [img.naturalWidth,img.parentElement.textContent,img.src];
+ });
+ assert.deepEqual(riceIcon.slice(0,2),[96,'吃了白米饭']);
  await page.reload({waitUntil:'load'});await page.waitForFunction(()=>window.__READY&&V3.furniturePlay.state().ready,{timeout:120000});
  assert.equal(await page.evaluate(k=>V3.furniturePlay.state().items.find(r=>r.key===k).state.channel,tv),1);
  const dumpling=await page.evaluate(()=>{
@@ -59,12 +63,38 @@ try{
  const outcome=await page.evaluate(()=>{
   const part=V3.scene.parts.find(p=>p.id==='furniture-play');
   V3.emit('actor:behavior',{kind:'eat',phase:'cancelled'});const cancelled=window.__mealEvents.length;
+  if(document.querySelector('.hud-food'))throw Error('cancelled meal displayed as eaten');
   V3.actor.behavior={kind:'eat'};V3.emit('actor:meal',{step:'pickup'});part.update(.1,.2);
   V3.emit('actor:behavior',{kind:'eat',phase:'completed'});return {cancelled,events:window.__mealEvents};
  });
  assert.equal(outcome.cancelled,0,'an interrupted meal is not logged as eaten');
  assert.equal(outcome.events.length,1);assert.equal(outcome.events[0].type,'meal_eat');
  assert.equal(outcome.events[0].id,'meal_eat_browser-dumpling');assert.equal(outcome.events[0].text,'吃了水饺');assert.equal(outcome.events[0].detail.recipeId,'house-dumpling');
+ const icons=new Set();
+ const checkMeal=async name=>{
+  const images=await page.$$eval('.hud-food img',async nodes=>Promise.all(nodes.map(async img=>{
+   await img.decode();return [img.naturalWidth,img.parentElement.textContent,img.src];
+  })));
+  assert.equal(images.length,1);assert.equal(images[0][0],96);assert.equal(images[0][1],'吃了'+name);
+  icons.add(images[0][2]);
+ };
+ await checkMeal('水饺');
+ for(const [kind,name] of [['soup','青菜汤面'],['morning','牛奶烤面包'],['oyako','鸡肉亲子饭'],['tomato','番茄炒蛋饭']]){
+  const result=await page.evaluate(({kind,name})=>{
+   const part=V3.scene.parts.find(p=>p.id==='furniture-play');
+   V3.cabinLife.task={id:'browser-'+kind,kind:'meal',title:name,recipeId:'house-'+kind};
+   V3.actor.behavior={kind:'eat'};V3.emit('actor:meal',{step:'pickup'});part.update(.1,.2);
+   const bowl=V3.models.current().root.getObjectByName('furniture-play:bowl');
+   const food=bowl.getObjectByName('furniture-play:'+kind+'-meal');
+   const visible=!!(food?.visible && bowl.visible && food.geometry.boundingSphere.radius>0);
+   V3.emit('actor:behavior',{kind:'eat',phase:'completed'});
+   return [visible,window.__mealEvents.at(-1).text];
+  },{kind,name});
+  assert.deepEqual(result,[true,'吃了'+name]);
+  await checkMeal(name);
+ }
+ assert.equal(icons.size,5,'each dish has its own image');
+ assert.ok(!icons.has(riceIcon[2]),'rice has its own image');
  assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.__errors||[]),[]);
  console.log('PASS real clicks TV/cooker, preserved rice state, and rendered/logged the dumpling life meal');
 }finally{await browser.close();await srv.close();}

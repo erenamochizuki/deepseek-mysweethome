@@ -10,6 +10,7 @@ V3.furniturePlay = { state: () => ({ items: [item] }) };
 const label = (what, userData = {}) => V3.interactionHover.label({ what, obj: { userData } });
 for (const [what, text] of [['girl','小鲸鱼 · 戳一戳'],['shellBox','收藏柜 · 查看贝壳'],['album','相册 · 点击翻看'],['photo','照片 · 点击更换'],['houseSwitch','']]) assert.equal(label(what), text);
 assert.equal(label('collect',{kind:'scallop'}), '扇贝 · 点击拾取');
+assert.equal(label('mirror'), '落地镜 · 点击试穿和自拍');
 assert.equal(label('furniture',{furnitureKey:'missing'}),'');
 for (const [kind,state,ending] of [['tv',{on:false},'点击开机'],['tv',{on:true},'点击控制'],['cooker',{phase:'idle'},'点击煮饭'],['cooker',{phase:'cooking'},'点击查看'],['door',{open:true},'点击关门'],['door',{open:false},'点击开门'],['lamp',{enabled:false},'点击开灯'],['lamp',{enabled:true},'点击关灯']]) { item = {key:'one',kind,state}; assert.ok(label('furniture',{furnitureKey:'one'}).endsWith(ending)); }
 item = {key:'one',kind:'rocker',state:{},sitting:true}; assert.ok(label('furniture',{furnitureKey:'one'}).includes('起身'));

@@ -8,7 +8,11 @@
   ACTOR_KIND.set('recipe_read', 'recipe_read');
   ACTOR_KIND.set('recipe_write', 'recipe_write');
   const EXTERNAL = new Set(['reply_private', 'diary', 'draw', 'recipe_read', 'recipe_write']);
-  // snack：对话里叫她去吃零食（69-snack-bar）。不进行为日志（桥接的白名单不认识的动作会让整批上传失败）
+  // 提醒和实际吃到分开，只有扣除成功才记录具体食物。
+  function foodFields(action, food, by) {
+    if (!['snack','meal'].includes(action) || typeof food !== 'string' || !/^[a-z0-9_-]{1,48}$/.test(food)) return {};
+    return {food, ...(action === 'snack' ? {by:by==='girl'?'girl':'player'} : {})};
+  }
   const isAction = (action) => action === 'shell' || action === 'snack' || ACTOR_KIND.has(action);
   const PREFIX = 'cabin.routine.unread.v2:';
   const MEAL_KEY = 'cabin.routine.lunch.v1';
@@ -19,7 +23,7 @@
   let lunchDay = '', lunchStartedDay = '', nextLunch = 0, nextLeisure = openedAt + 90000, nextSnack = openedAt + 120000, inChat = false;
   // 空闲时她自己找的消遣（65 的 leisure 行为）和各自的权重；测试可以改 V3.cabinRoutine.leisure 固定成某一样（2026-11-14）
   // stargaze（阁楼望远镜）只在天黑、看得到星星时开始得了，白天挑中了会换下一样；天黑以后它的权重最高
-  const LEISURE = [['sea', 3], ['watch_tv', 2], ['read', 2], ['album', 1], ['stargaze', 4], ['watch_tank', 2], ['draw', 2]];
+  const LEISURE = [['sea', 3], ['watch_tv', 2], ['read', 2], ['album', 1], ['stargaze', 4], ['watch_tank', 2], ['draw', 2], ['window_sill', 2], ['sand_tray', 2]];
   // 自己找事做的时长（2026-11-18）：读设置「消遣」的最短/最长（分钟），每次随机取；
   // 以前 read 固定 15 秒、看电视 35–65 秒，用户反馈「有时候很快就停下来」。
   function leisureSeconds() {
@@ -44,7 +48,7 @@
         if (!k?.startsWith(PREFIX)) continue;
         try {
           const r = JSON.parse(get(k)), id = k.slice(PREFIX.length);
-          if (ID.test(id) && Number.isSafeInteger(r?.at) && r.at > 0 && isAction(r.action)) map.set(k, { id, at: r.at, action: r.action, ...(r.action === 'shell' && r.kind ? {kind:r.kind} : {}), ...(r.action === 'shell' && r.kind && r.pat ? {pat:r.pat} : {}) });
+          if (ID.test(id) && Number.isSafeInteger(r?.at) && r.at > 0 && isAction(r.action)) map.set(k, { id, at: r.at, action: r.action, ...foodFields(r.action,r.food,r.by), ...(r.action === 'shell' && r.kind ? {kind:r.kind} : {}), ...(r.action === 'shell' && r.kind && r.pat ? {pat:r.pat} : {}) });
         } catch (_) { /* ignore invalid local data */ }
       }
     } catch (_) { /* private browser or quota fallback */ }
@@ -61,7 +65,7 @@
       // Older bridges accept exactly three fields. Their validation failure commits no records.
       if (result?.status === 400 && result.data?.ok === false &&
           result.data.error === 'events 必须是 1~24 条严格的 {id,at,action} 记录' &&
-          rows.some(r => r.action === 'shell' && r.kind)) {
+          rows.some(r => r.food || r.action === 'shell' && r.kind)) {
         return uploader(rows.map(({ id, at, action }) => ({ id, at, action })));
       }
       return result;
@@ -92,9 +96,9 @@
     const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
     return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-');
   }
-  function record(action, at = Date.now(), kind, pat) {
+  function record(action, at = Date.now(), kind, pat, food, by) {
     const id = newId();
-    const key = PREFIX + id, data = { id, at, action, ...(kind ? {kind} : {}), ...(kind && pat ? {pat} : {}) };
+    const key = PREFIX + id, data = { id, at, action, ...foodFields(action,food,by), ...(kind ? {kind} : {}), ...(kind && pat ? {pat} : {}) };
     if (!set(key, JSON.stringify(data))) memory.set(key, data);
     const all = records();
     for (const [k] of all.slice(0, Math.max(0, all.length - LIMIT))) drop(k);
@@ -148,13 +152,29 @@
     if (!actor || !freeForAction(actor) || V3.shellControls?.busy) return false;
     // The connected service chooses a book and schedules complete drawings.
     // Keep short, uncommissioned sketches in the local leisure pool.
-    const pool = (V3.cabinRoutine.leisure || LEISURE).filter(([k]) =>
-      !V3.cabinLife?.connected() || (k !== 'read' && (k !== 'draw' || V3.cabinLife.settings?.drawing)));
+    const pool = (V3.cabinRoutine.leisure || LEISURE).filter(([k]) => {
+      if (k==='window_sill' || k==='sand_tray') {
+        const surface=k==='window_sill'?'sill':'tray';
+        const chance=V3.game.S?.[surface+'Chance'] ?? 1;
+        return chance>0 && V3.sandTray?.leisureSpot?.(surface) && (chance>=1 || Math.random()<chance);
+      }
+      return !V3.cabinLife?.connected() || (k !== 'read' && (k !== 'draw' || V3.cabinLife.settings?.drawing));
+    });
     while (pool.length) {
       let r = Math.random() * pool.reduce((sum, p) => sum + p[1], 0), i = 0;
       while (i < pool.length - 1 && (r -= pool[i][1]) >= 0) i++;
       const kind = pool.splice(i, 1)[0][0];
       const seconds = leisureSeconds();
+      if (kind==='window_sill' || kind==='sand_tray') {
+        // A remote policy check must finish before she sets off. Recheck priority if a task arrived meanwhile.
+        const allowed=()=>actor===V3.actor && freeForAction(actor) && !actor.resting && !V3.cabinLife?.paused &&
+          !V3.cabinLife?.task && !inChat && !pending.length && available();
+        void V3.sandTray.autoAllowed().then(ok=>{
+          if (ok && allowed() && actor.startBehavior(kind,{interrupt:true,seconds,leisure:true})) return;
+          nextLeisure=Date.now()+15000;
+        });
+        return true;
+      }
       if (actor.startBehavior?.(kind, { interrupt: true, seconds, leisure: true })) return true;
     }
     return false;
@@ -276,13 +296,17 @@
     const action = LOG_KIND.get(e.kind);
     if (!action || action === 'draw' && e.leisure) return;
     const at = Number.isSafeInteger(e.at) ? e.at : Date.now();
-    if (action === 'meal' ? e.phase === 'completed' : e.phase === 'action') record(action, at);
+    if (action === 'meal' ? e.phase === 'completed' : e.phase === 'action') record(action, at, null, null, e.food);
     if (action === 'meal' && e.phase === 'completed') {
       lunchDay = lunchStartedDay || dayAndMinute(at).day;
       set(MEAL_KEY, lunchDay);
     }
     if (action === 'meal' && (e.phase === 'completed' || e.phase === 'cancelled')) lunchStartedDay = '';
   });
+  V3.on('game:cabin-event', e => {
+    if (e?.type === 'snack_eat') record('snack', e.at, null, null, e.detail.sku, e.detail.by);
+  });
+  V3.on('game:food', e => record(e.action, Date.now(), null, null, e.food, e.by));
   V3.on('game:collect', e => {
     if (e?.by === 'girl' && e.kind?.category !== 'trash') record('shell', Date.now(), e.kind?.id, e.instance?.pat ?? e.operation?.pat ?? e.item?.pat);
   });

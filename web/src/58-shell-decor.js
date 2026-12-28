@@ -239,6 +239,7 @@
       if (def.id === SILL.id && sill) {
         if (!r) S.shown.set(def.id, r = mountSill(S.groups[def.layer], def));
         syncSill(r, sill);
+        V3.sandTray.animate?.('sill',r.shells);
       } else if (!r) {
         if (!p || !V3.shells?.has(p.kind)) continue;
         const f = inventory?.found?.[p.kind], inst = p.uid && f && Array.isArray(f.items) ? f.items.find((it) => it.uid === p.uid) : null;

@@ -157,7 +157,8 @@
   function useBody(id, builder) {
     const a = A;
     if (!a) return false;
-    stand('body-change'); a.attentionUntil = 0;
+    if (a.behavior?.kind !== 'mirror' || a.behavior.phase !== 'action') stand('body-change');
+    a.attentionUntil = 0;
     const old = a.body, parent = old.root.parent;
     if (V3.parts && V3.parts.reset) V3.parts.reset('小鲸鱼');
     const chosen = builder ? { id, builder } : V3.ysmUI.initialBody();
@@ -205,7 +206,7 @@
       const wantCheer = a.cheerT != null || a.poseCur === 'cheer';
       a.cheerK = wantCheer ? Math.min(1, a.cheerK + (dt > 0 ? dt / 0.25 : 1)) : Math.max(0, a.cheerK - (dt > 0 ? dt / 0.3 : 0));
       if (inst.cheerArms && a.cheerK > 0) inst.cheerArms(ease(a.cheerK), a.cheerT != null ? a.clock - a.cheerT : 1e9);
-      if (scriptedArm && a.snackKind === 'drink' && a.snackUntil > a.clock) scriptedArm(b);
+      if (scriptedArm && (BEHAVIORS[a.behavior?.kind]?.surface || a.snackKind === 'drink' && a.snackUntil > a.clock)) scriptedArm(b);
       if (a.snackBottle && a.snackUntil > a.clock && (a.snackKeep || a.attentionUntil > a.clock)) inst.holdBottle?.();
       umbrella(dt, wet);
       return;
@@ -836,6 +837,9 @@
     // 这里 seconds 只是单独 startBehavior 时的默认值，max 只当兜底硬上限（30 分钟）。
     read: { seconds: 15, max: 1800, text: '翻几页书。', leisure: true },
     watch_tv: { seconds: 45, max: 1800, text: '看会儿电视。', leisure: true },
+    window_sill: { seconds: 60, max: 1900, text: '', leisure:true, surface:'sill' },
+    sand_tray: { seconds: 60, max: 1900, text: '', leisure:true, surface:'tray' },
+    mirror: { seconds: 6, max: 300, text: '' },
     watch_tank: { seconds: 40, max: 1800, text: '看看今天谁游到前面来了。', leisure: true },
     album: { seconds: 24, max: 1800, text: '翻翻相册。', leisure: true },
     sea: { seconds: 60, max: 1800, text: '坐这儿看会儿海。', leisure: true },
@@ -846,6 +850,8 @@
   // 消遣报给桥接（v6）：她自己找的消遣（together=false）/ 你点了东西她过来一起看（together=true）各说一句人话。
   // 只在她真的开始一段消遣时报一次（join 时 together 变了才补一次），别每拍报。
   const LEISURE_EVENT_TEXT = {
+    window_sill: ['去阁楼窗台摆贝壳','一起布置阁楼窗台'],
+    sand_tray: ['去门廊沙盘摆贝壳','一起布置门廊沙盘'],
     draw: ['去阁楼画一张蜡笔画', '一起在阁楼画画'],
     read: ['自己翻几页书', '过来陪我一起看书'],
     watch_tv: ['自己看会儿电视', '过来陪我一起看电视'],
@@ -859,7 +865,7 @@
     return (t && (together ? t[1] : t[0])) || (BEHAVIORS[kind] && BEHAVIORS[kind].text) || '找点事做';
   };
   // opts.hold：做完以后坐着等，host 说结束才起身（书桌前的三样；消遣是陪你看的时候）
-  const HOLDABLE = { reply_private: 1, write_diary: 1, draw: 1, read: 1, watch_tv: 1, album: 1, stargaze: 1 };
+  const HOLDABLE = { mirror: 1, reply_private: 1, write_diary: 1, draw: 1, read: 1, watch_tv: 1, album: 1, stargaze: 1 };
   // 自己看星星时检查夜空亮度和天气。一起看时按星图的可见条件判断，坐在望远镜背面朝向镜筒。
   function starry() {
     const st = V3.env && V3.env.state, w = wxRead();
@@ -1000,7 +1006,7 @@
   function behaviorPlan(kind, opts) {
     opts ??= {};
     const a = A, n = nav(), interrupt = opts.interrupt === true;
-    const ownerVisualVisit = (kind === 'watch_tank' || kind === 'stargaze') && interrupt && opts.preempt === true;
+    const ownerVisualVisit = (kind === 'watch_tank' || kind === 'stargaze' || (kind === 'mirror' && a?.behavior?.kind === 'sleep')) && interrupt && opts.preempt === true;
     // A route that cannot be planned from mid-stride is reported as busy (ask again), not as an unreachable kitchen.
     const stroll = !!(interrupt && a && a.mode === 'walk' && a.why === 'wander' && !a.task);
     // 正在收拾沙滩（走向下一件，或者两件之间）时来了要紧的事：放下去做。正蹲着捡的那一件先捡完（mode 'pick' 算忙）
@@ -1063,6 +1069,19 @@
       const shelves = sortNear(behaviorFurniture('bookshelf'), near);
       for (const target of shelves) { const first = approach(target, from); if (first) return { available: true, first, target, phase: 'to_bookshelf' }; }
       return fail(shelves.length ? 'unreachable' : 'missing-furniture');
+    }
+    if (spec.surface) {
+      if (REST || a.manual || a.sweep || sweepDue()) return fail('busy');
+      const spot=V3.sandTray?.leisureSpot?.(spec.surface);
+      if (!spot) return fail('not-due');
+      const [x,y,z]=spot.approach, to=[x,z,y], path=strictRoute(from,to);
+      return path ? {available:true,first:{to,path},phase:'to_shells',target:{center:spot.position, surface:spec.surface}} : fail('unreachable');
+    }
+    if (kind === 'mirror') {
+      const target = V3.mirror?.spot();
+      if (!target) return fail('missing-furniture');
+      const first = approach(target, from, target.spots);
+      return first ? {available: true, first, target, ownerVisualVisit, phase: 'to_mirror'} : fail('unreachable');
     }
     if (kind === 'watch_tank') {
       const target=V3.shallows?.watchTarget?.(); if(!target)return fail('empty-tank');
@@ -1190,7 +1209,7 @@
     } else if (typeof opts.text === 'string') b.text = opts.text;
     return true;
   }
-  const FACE_NEXT = { to_counter: 'face_counter', to_bookshelf: 'face_bookshelf', to_floor: 'face_floor', to_steps: 'face_steps', to_scope: 'face_scope', to_tank:'face_tank', to_garden: 'face_garden' };
+  const FACE_NEXT = { to_shells:'face_shells', to_mirror: 'face_mirror', to_counter: 'face_counter', to_bookshelf: 'face_bookshelf', to_floor: 'face_floor', to_steps: 'face_steps', to_scope: 'face_scope', to_tank:'face_tank', to_garden: 'face_garden' };
   function behaviorGo(b, route, phase) {
     const a = A, { to, path } = route;
     b.phase = phase;
@@ -1272,6 +1291,22 @@
     b.phase = 'action'; b.actionStart = a.clock; b.next = a.clock + b.seconds;
     if (b.kind === 'draw') b.until = Math.max(b.until, b.next);
     if (b.kind === 'garden_water') void waterAtWindow(a, b);
+    if (b.target?.surface && BEHAVIORS[b.kind].surface) {
+      b.designing=true;
+      b.until=Math.max(b.until,b.next+70);
+      const current=()=>A===a && a.behavior===b && !REST && !HOLD && !blockedBehavior() && !V3.backgroundPaused() &&
+        b.house===V3.houseBlocks && b.houseVersion===V3.houseBlocks?.version;
+      void V3.sandTray.design(b.target.surface,current).then(result=>{
+        if (!current()) {
+          if (A===a && a.behavior===b) cancelBehavior('interrupted');
+          return;
+        }
+        if (!result) return cancelBehavior('no-plan');
+        b.designing=false;
+        b.next=Math.max(b.next,a.clock+result.duration);
+        if (result.idea) say(result.idea,'happy');
+      }).catch(()=>{if(A===a && a.behavior===b)cancelBehavior('plan-failed');});
+    }
     if (b.leisure) b.chatAt = a.clock + (b.together ? 6 : 10) + a.rng() * 8;
     if (b.kind === 'sea') { b.fidget = null; b.fidgetAt = a.clock + 8 + a.rng() * 8; }   // 坐下 8–16 秒后第一次随机动作
     if (b.text) say(b.text, 'happy');
@@ -1285,6 +1320,8 @@
     if (b.house !== V3.houseBlocks || (b.house && b.house.version !== b.houseVersion)) return cancelBehavior('house-changed');
     if (b.kind === 'sleep') return sleepTick(a, b);
     if (b.kind === 'garden_water' && (!V3.game?.auto || V3.game.S?.gardenHelp === false || REST)) return cancelBehavior('disabled');
+    const surface=BEHAVIORS[b.kind].surface;
+    if (surface && (REST || !V3.sandTray?.canVisit(surface))) return cancelBehavior('display-changed');
     if (b.kind==='watch_tank') {
       const target=V3.shallows?.watchTarget?.();if(!target || target.key!==b.target.key)return cancelBehavior('tank-changed');
       if(target.outdoor && (a.storm || wetNow()))return cancelBehavior('weather');
@@ -1298,7 +1335,7 @@
       try { on = !!b.while(); } catch (e) { warn('behavior-while', String(e)); on = false; }
       if (!on) return b.phase === 'action' ? finishBehavior(true) : cancelBehavior('dismissed');
     }
-    if (b.phase === 'action' && a.clock >= b.next && !b.hold && !b.waterPending) return finishBehavior(true);
+    if (b.phase === 'action' && a.clock >= b.next && !b.hold && !b.waterPending && !b.designing) return finishBehavior(true);
     if (a.clock >= b.until) return b.hold && b.phase === 'action' ? finishBehavior(true) : cancelBehavior('timeout');
     const wx = wxRead();
     if (wx && +wx.storm > 0.5 && !indoors()) return cancelBehavior('weather');
@@ -1346,7 +1383,7 @@
       if (canSit(a) && sitAt(at, true)) { b.phase = 'sit'; b.next = a.clock + 0.45; }
       else if (b.phase === 'face_scope') cancelBehavior('seating-unavailable');
       else enterBehaviorAction(a, b);
-    } else if ((b.phase === 'sit' && a.clock >= b.next) || ((b.phase === 'face_bookshelf' || b.phase === 'face_tank') && a.face == null)) {
+    } else if ((b.phase === 'sit' && a.clock >= b.next) || ((b.phase === 'face_shells' || b.phase === 'face_bookshelf' || b.phase === 'face_mirror' || b.phase === 'face_tank') && a.face == null)) {
       enterBehaviorAction(a, b);
     }
   }
@@ -1369,6 +1406,16 @@
         if (b.kind === 'eat' && a.seated) {
           overlay = clip('arm:use_mainhand:eat', 'arm:use_offhand:eat'); mode = 'loop';
           fallback = (1 - Math.cos(t * TAU / 1.625)) * 0.55;
+        } else if (BEHAVIORS[b.kind].surface) {
+          inst.setActorAnimation?.(null,null,null,{posed:true});
+          const reach=V3.sandTray.reach(BEHAVIORS[b.kind].surface);
+          return bones=>{
+            const sign=inst.noOverlay ? 1 : -1;
+            if (bones.head) bones.head.rotation.x += sign*(.32+.09*Math.sin(t*1.7));
+            if (bones.armR) bones.armR.rotation.x += sign*(.14+1.05*reach);
+            if (bones.forearmR) bones.forearmR.rotation.x += sign*(.22+.48*reach);
+            if (bones.armL) bones.armL.rotation.x += sign*(.08+.28*reach);
+          };
         } else if (b.kind === 'garden_water') {
           overlay = clip('main:use_mainhand', 'arm:use_mainhand'); mode = 'hold'; fallback = 0.75;
         } else if (b.kind === 'read') base = clip('tlm:bookshelf');
@@ -1389,7 +1436,7 @@
     // 不坐着、不躺着时演的底层动画（翻书 tlm:bookshelf、跑 main:run）脚要踩在地上：29-ysm 按这个动画量出脚比站着低多少，往上抬回来
     // posed：坐着（书桌、摇椅……）或躺着时她不是「站着发呆」，模型自己的待机动画（自带模型站满约 38 秒的铁盆）不演
     const drawing = b?.kind === 'draw' && b.phase === 'action';
-    if (inst.setActorAnimation) inst.setActorAnimation(base, overlay, mode, { ground: !!base && !a.seated && !(a.lying && base === a.lying.clip), posed: !!(a.seated || a.lying || drawing), drawing, sleeping: !!a.lying && b?.phase !== 'rise' });
+    if (inst.setActorAnimation) inst.setActorAnimation(base, overlay, mode, { ground: !!base && !a.seated && !(a.lying && base === a.lying.clip), posed: !!(a.seated || a.lying || drawing || b?.kind === 'mirror'), drawing, sleeping: !!a.lying && b?.phase !== 'rise' });
     if (!overlay && fallback) return bones => {
       if (sipping) {
         const bend = inst.noOverlay ? fallback : -fallback; // YSM 模型面朝局部 -Z，旧模型面朝 +Z。

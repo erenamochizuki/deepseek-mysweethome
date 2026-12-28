@@ -20,6 +20,7 @@
     if (t.what === 'snackBasket') return '零食篮 · 点击打开零食栏';
     if (t.what === 'sandTray') return '沙盘展示盒 · 点击摆贝壳';
     if (t.what === 'album') return '相册 · 点击翻看';
+    if (t.what === 'mirror') return '落地镜 · 点击试穿和自拍';
     if (t.what === 'diaryShelf') return '书架 · 点击翻看日记';
     if (t.what === 'recipeDesk') return '海边食谱台 · 翻开食谱';
     if (t.what === 'artDesk') return V3.characterText('地板画角 · 请她画一张');

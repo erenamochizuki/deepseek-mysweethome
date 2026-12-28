@@ -96,7 +96,8 @@ export class LifeStore {
     return this.db.prepare('SELECT id,at,kind,title,note,source,artId FROM events WHERE revoked=0 AND at<? ORDER BY at DESC,rowid DESC LIMIT ?').all(before,n);
   }
   preferences(){
-    return this.db.prepare("SELECT title,count(*) AS n FROM events WHERE revoked=0 AND kind IN ('read','meal','snack') GROUP BY title HAVING n>=2 ORDER BY n DESC,max(at) DESC LIMIT 5")
+    // Scheduled staples and owner orders are not statements of taste.
+    return this.db.prepare("SELECT title,count(*) AS n FROM events WHERE revoked=0 AND kind IN ('read','snack') GROUP BY title HAVING n>=2 ORDER BY n DESC,max(at) DESC LIMIT 5")
       .all().map(r=>r.title+'（'+r.n+'次）');
   }
   diary(){

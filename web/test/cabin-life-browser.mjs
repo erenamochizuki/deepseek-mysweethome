@@ -17,7 +17,8 @@ const view={ok:true,generation:'0',online:{body:true,assistant:true},body:{vital
   timeline:[{kind:'read',title:'读了《等潮水回信》',source:'offline',note:'第一章 退潮时的邮筒 · 第 1–227 字',id:'r',at:now},
     {kind:'meal',title:'吃了番茄炒蛋饭',source:'cabin',id:'m',at:now-300000},
     {kind:'art',title:'画了《海边的风车》',artId:'a',id:'a',at:now-900000}],
-  recipes:[{name:'番茄炒蛋饭',id:'t',editable:true,canCook:true,ingredients:'鸡蛋一个',needs:[{id:'egg',qty:1}]}],
+  foodBudget:6,recipes:[{name:'番茄炒蛋饭',id:'t',editable:true,canCook:true,ingredients:'鸡蛋一个',needs:[{id:'egg',qty:1}]},
+    {name:'青菜汤面',id:'house-soup',canCook:false,needs:[{id:'noodle',qty:1}],missing:['面条'],cost:1}],
   foods:[{id:'egg',name:'鸡蛋',qty:3,unit:'个',price:1}],catalog:[{sku:'cake',name:'蛋糕',count:4,unit:'块',price:8}],
   snacks:[{name:'曲奇',sku:'cookie',left:4,count:8,uid:'c'}],
   books:[{title:'潮水',id:'b',offset:20,length:180,chapter:'第一章',chapters:2}],
@@ -73,6 +74,8 @@ try {
   view.timeline.length=3;
   await button('撤销');await op('undo');
   await button('厨房');await button('编辑用量');await button('保存用量');await op('recipe');await button('点这道菜');await op('meal');
+  await seen('默认吃白米饭');await seen('补齐需 1 贝币');await button('补齐并点菜');await op('meal');
+  assert.equal(calls.filter(c=>c.op==='meal').at(-1).recipeId,'house-soup');
   await button('商店');await button('购买 · 1 贝币');await op('buyFood');
   await button('购买零食');await button('Body 点数');await button('购买 · 200 点');await op('buySnack');
   await button('背包与礼物');await button('喂一份');await op('consume');await button('享用礼物');await op('gift');

@@ -169,7 +169,7 @@
     var reply = typeof out.data?.reply === 'string' && out.data.reply.trim();
     var delivered = out.ok && out.data?.ok === true && out.data.qqSent === true;
     if (reply) {
-      if (by !== 'girl') appendMsg('me', characterText(message));
+      if (by !== 'girl' && message) appendMsg('me', characterText(message));
       appendMsg('her', reply);
       rememberSpoken(reply);
       if (!document.querySelector('.star-view[open]')) sayLine(reply, 'happy');
@@ -772,6 +772,12 @@
     if (chatHint) { chatHint.textContent = ''; chatHint.classList.remove('cb-on'); }
     appendMsg('me', text);
     setBusy(true);
+    const request = V3()?.mirror?.invitation(text);
+    if (request) {
+      V3().mirror.invite(request).then(note => { if(note) toast(note); })
+        .catch(e => chatError(e.message)).finally(() => setBusy(false));
+      return;
+    }
     chatRequest(text).then(function (r) {
       setBusy(false);
       var data = r && r.data;
@@ -935,8 +941,18 @@
     api: {
       state: function () { return getJson('/state', 8000); },
       chat: chatRequest,
+      shareMirror: image => shareScenePhoto(image, '/mirror-photo', ''),
+      chooseMirror: async (image, choices) => {
+        const out = await postJson('/mirror-choice', {image, choices}, 60000);
+        if (!out.ok || !out.data?.ok) throw Error(out.data?.error || '暂时联系不上她，保留原来的穿搭。');
+        return out.data;
+      },
       shareStarChart: image => shareScenePhoto(image, '/star-chart', '给小鲸鱼看了一张星图。'),
       shareTankPhoto: image => shareScenePhoto(image, '/tank-photo', '请小鲸鱼看看鱼缸。'),
+      planShells: async (surface, image, board) => {
+        const out = await postJson('/shell-plan', {surface, image, board}, 63000);
+        return out.ok && out.data?.ok ? out.data.plan : null;
+      },
       shellAutoAllowed: async () => {
         const r = await getJson('/shell-policy', 3000);
         return r.ok && r.data?.ok === true && r.data.allowed === true;

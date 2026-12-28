@@ -8,6 +8,9 @@ import {backupRecipes} from './cabin-recipes.mjs';
 
 const meals=[[480,570,'早餐'],[690,780,'午餐'],[1050,1170,'晚餐']];
 const slot = at => meals.find(([start,end])=>at>=start&&at<end)?.[2];
+const riceId='house-rice';
+const versionOf=dish=>digest([dish.id,dish.name,dish.updatedAt,dish.needs]);
+const shoppingList=dish=>dish.shortage.map(n=>n.name+' '+n.qty+n.unit).join('、');
 const snack = sku=>lifeSnacks.find(r=>r.sku===sku);
 const pending = order=>['reserving','committing','refunding'].includes(order?.status);
 const timed = (now,at,max)=>Number.isSafeInteger(at)&&at<=now+5000&&now-at<max;
@@ -28,6 +31,21 @@ export class CabinLife {
   get source(){return this.client?'cabin':'offline';}
   get foods(){return pantry.map(f=>({...f,qty:this.s.stock[f.id]}));}
   get recipes(){return menu(this.s,backupRecipes(this.options));}
+  get foodBudget(){
+    if(!this.cfg.meals||!this.cfg.shop||!this.cfg.autoBuy)return 0;
+    const wallet=this.inventory.get();
+    return wallet.initialized?Math.max(0,Math.min(this.cfg.autoBuy-this.usage.bought,
+      wallet.inventory.coins-this.cfg.minCoins)):0;
+  }
+  // The assistant receives no recipe instructions or authority to change prices.
+  mealMenu(){
+    const budget=this.foodBudget;
+    const recipes=this.recipes.sort((a,b)=>Number(a.editable)-Number(b.editable));
+    const dishes=recipes.slice(0,32).map(r=>({id:r.id,version:versionOf(r),name:r.name,
+      missing:shoppingList(r),cost:r.cost,confirmed:!!r.needs.length,
+      available:!!r.needs.length&&r.cost<=budget}));
+    return {budget,dishes};
+  }
   get usage(){
     const day=this.clock.day;
     if(this.s.daily.day!==day)this.s.daily={day,review:0,draw:0,bought:0};
@@ -46,6 +64,7 @@ export class CabinLife {
   }
   forWorkers(){
     return {...this.visible(),effects:this.s.effects.slice(0,32),jobs:this.s.jobs,
+      ...(this.cfg.meals&&!this.suspended?{menu:this.mealMenu()}:{}),
       requestAcks:this.s.acks.slice(-64)};
   }
   view(before) {
@@ -54,7 +73,7 @@ export class CabinLife {
     return {ok:true,generation:this.options.generation(),...this.visible(),
       body:body?{vitals:body.vitals,sleeping:body.sleeping,balance:body.balance,gifts:this.cfg.items?body.gifts:[]}:null,
       online:{body:!!body,assistant:!!assistant},coins:this.inventory.get().inventory.coins,foods:this.foods,
-      recipes:this.recipes,books:this.store.books(),art:this.store.listArt(),timeline,usage:this.usage,
+      recipes:this.recipes,foodBudget:this.foodBudget,books:this.store.books(),art:this.store.listArt(),timeline,usage:this.usage,
       privateDiary:this.cfg.diary?this.store.diary():[],
       task:this.s.task,order:this.s.order,ready:this.s.ready,warning:this.s.warning||'',mood:this.cfg.mood?clean(assistant?.mood,15):''};
   }
@@ -67,19 +86,12 @@ export class CabinLife {
     this.store.log(id,kind,title,this.now,source,note);
     this.effect(kind,title,extra,id);return id;
   }
-  // Commit the immutable purchase intent before touching a separate inventory.
-  // Replaying a purchase resumes the same inventory operation after a crash.
-  acquire(food,qty,id,automatic=false){
+  acquire(food,qty,id){
     const item=pantry.find(f=>f.id===food);
     check(item&&Number.isInteger(qty)&&qty>0&&qty<=99&&this.s.stock[food]+qty<=999,'食材数量无效');
     const cost=item.price*qty;
-    if(automatic){
-      if(!this.inventory.get().initialized||cost+this.usage.bought>this.cfg.autoBuy||this.inventory.get().inventory.coins<cost+this.cfg.minCoins)return false;
-    }
     this.inventory.kitchen(id,cost);
     this.s.stock[food]+=qty;
-    if(automatic)this.usage.bought+=cost;
-    return true;
   }
   buy(cmd) {
     check(this.cfg.shop&&this.cfg.items,'商店未开启');
@@ -138,35 +150,66 @@ export class CabinLife {
     const result=this.inventory.post({op:'consume',uid:cmd.uid,id:cmd.id,by:'player'});
     if(result.applied)this.ate(item.sku,cmd.id);
   }
-  chooseMeal(cmd) {
-    if(this.s.ready)return {...this.s.ready,served:true};
-    const recipe=this.recipes, selected=cmd.recipeId?recipe.find(r=>r.id===cmd.recipeId):null;
-    if(cmd.recipeId)check(selected,'找不到这道菜');
-    const favorites=this.store.preferences();
-    const possible=recipe.filter(r=>r.canCook);
-    const favored=possible.find(r=>favorites.some(p=>p.includes(r.name)));
-    let dish=selected?.canCook?selected:(
-      (this.clock.minute<570&&possible.find(r=>r.id==='house-morning')) ||
-      (this.s.mealCounter%3===1&&favored) ||
-      possible[(this.s.mealCounter||0)%Math.max(1,possible.length)]);
-    if(!dish){
-      const id=digest([cmd.id,'rice']).slice(0,32).replace(/^(.{8})(.{4})(.{4})(.{4})(.+)$/,'$1-$2-$3-$4-$5');
-      if(this.acquire('rice',1,id,true))dish=this.recipes.find(r=>r.id==='house-rice');
+  askMeal(task){
+    if(!this.assistant||this.s.jobs.length||(this.usage.meal||0)>=4)return false;
+    const {budget,dishes}=this.mealMenu();
+    const choices=dishes.filter(r=>r.available&&r.id!==riceId);
+    if(!choices.length)return false;
+    task.phase='choosing';task.title='正在看菜单';
+    this.usage.meal=(this.usage.meal||0)+1;
+    this.s.jobs=[{id:task.id,kind:'meal',title:slot(this.clock.minute)||'用餐',choices,budget,
+      automatic:task.automatic,source:this.source,day:this.clock.day,at:this.now,expires:this.now+45000}];
+    return true;
+  }
+  // Reserve one meal only after a decision. A single wallet operation pays for
+  // all missing units together. Bought ingredients stay in stock on cancellation.
+  prepareMeal(task,recipeId,choice){
+    task.phase='started';task.started=this.now;
+    if(this.s.ready){Object.assign(task,this.s.ready,{served:true});return;}
+    const recipes=this.recipes, rice=recipes.find(r=>r.id===riceId);
+    const requested=recipeId&&recipes.find(r=>r.id===recipeId);
+    if(recipeId&&!choice)check(requested?.needs.length,requested?'请先确认食材用量':'找不到这道菜');
+    let dish=requested||rice;
+    if(choice&&(!requested||versionOf(requested)!==choice.version||requested.cost>choice.cost))dish=rice;
+    const budget=dish.cost?this.foodBudget:0;
+    if(dish.cost>budget)dish=rice;
+    if(dish.cost>budget)dish={id:'relief',name:'基础餐',needs:[],cost:0};
+    const notes=[];
+    if(recipeId&&recipeId!==dish.id)notes.push('原菜品暂时无法制作，改吃'+dish.name);
+    else if(choice)notes.push('自己选了'+dish.name);
+    if(dish.cost){
+      this.inventory.kitchen(task.id,dish.cost);
+      for(const n of dish.shortage)this.s.stock[n.id]+=n.qty;
+      this.usage.bought+=dish.cost;
+      task.purchase='自动购买'+shoppingList(dish)+'，花费 '+dish.cost+' 贝币';
+      notes.push(task.purchase);
     }
-    if(!dish)dish={id:'relief',name:'基础餐',needs:[]};
-    return {title:dish.name,recipeId:dish.id,version:dish.updatedAt,needs:dish.needs,
-      changed:!!selected&&selected.id!==dish.id};
+    for(const n of dish.needs)this.s.stock[n.id]-=n.qty;
+    Object.assign(task,{title:dish.name,recipeId:dish.id,version:dish.updatedAt,needs:dish.needs,note:notes.join('。')});
+  }
+  resolveMeal(task){
+    const job=this.s.jobs.find(j=>j.kind==='meal'&&j.id===task.id);
+    const result=this.assistant?.results?.find(r=>r.id===task.id);
+    const valid=job&&this.assistant&&job.day===this.clock.day&&this.now<job.expires;
+    if(valid&&!result)return;
+    const choice=valid&&result?.ok===true&&Number.isInteger(result.choice)&&result.choice>0
+      ? job.choices[result.choice-1] : undefined;
+    this.prepareMeal(task,choice?.id,choice);
+    if(job)this.s.jobs=[];
   }
   start(kind,cmd,automatic=false) {
     const f={read:'reading',meal:'meals',draw:'drawing'};
     check(this.cfg[f[kind]],'这项活动已暂停');
     check(!this.sleeping&&this.body&&!this.suspended,'正在休息或等待身体连接');
+    if(kind==='meal'&&cmd.recipeId&&this.s.task?.phase==='choosing'){
+      check(this.recipes.some(r=>r.id===cmd.recipeId&&r.needs.length),'请先确认菜谱和食材用量');
+      this.cancel();
+    }
     check(!this.s.task,'正在忙另一件事');
     const task={id:cmd.id,kind,phase:'started',started:this.now,client:this.client||null,
       seconds:{meal:20,read:300,draw:30}[kind],automatic};
     if(kind==='meal'){
-      Object.assign(task,this.chooseMeal(cmd));
-      if(!task.served)for(const n of task.needs)this.s.stock[n.id]-=n.qty;
+      if(cmd.recipeId||this.s.ready||!this.askMeal(task))this.prepareMeal(task,cmd.recipeId);
     }else if(kind==='read'){
       const books=this.store.books();
       const b=cmd.bookId?books.find(x=>x.id===cmd.bookId):books.find(x=>x.offset<x.length);
@@ -181,13 +224,17 @@ export class CabinLife {
   }
   begin(){
     const t=this.s.task;
-    if(!t||t.phase==='action')return;
+    if(!t||t.phase!=='started')return;
     t.phase='action';t.actionAt=this.now;
-    if(t.kind==='meal')this.s.ready={title:t.title,recipeId:t.recipeId,version:t.version,needs:t.needs};
+    if(t.kind==='meal')this.s.ready={title:t.title,recipeId:t.recipeId,version:t.version,needs:t.needs,note:t.note};
   }
   cancel() {
     const t=this.s.task;
-    if(t?.kind==='meal'&&!t.served&&t.phase==='started')for(const item of t.needs)this.s.stock[item.id]+=item.qty;
+    if(t?.phase==='choosing')this.s.jobs=this.s.jobs.filter(j=>j.id!==t.id);
+    if(t?.kind==='meal'&&!t.served&&t.phase==='started'){
+      for(const item of t.needs)this.s.stock[item.id]+=item.qty;
+      if(t.purchase)this.store.log(randomUUID(),'cook','食材已入库，用餐已取消',this.now,this.source,t.purchase);
+    }
     this.s.task=null;this.cooldown=this.now+60000;
   }
   finish() {
@@ -197,7 +244,7 @@ export class CabinLife {
     const source=t.client?'cabin':'offline';
     const seconds=Math.max(1,Math.min(t.seconds,Math.round((this.now-t.actionAt)/1000)));
     if(t.kind==='meal'){
-      this.eaten(t.title,source,t.id,t.changed?'原配方缺料，改做了这道菜':'');
+      this.eaten(t.title,source,t.id,t.note||'');
       this.s.ready=null;
     }else if(t.kind==='read'){
       this.read(t.bookId,seconds,source,t.id,t.automatic);
@@ -208,7 +255,6 @@ export class CabinLife {
   }
   eaten(title,source,id,note=''){
     this.activity('meal','吃了'+title,{},note,source,id);
-    this.s.mealCounter=(this.s.mealCounter||0)+1;
     this.s.lastMeal=this.now;
     const {day,minute}=this.clock, when=slot(minute);
     if(when)this.s.meals[when]=day;
@@ -268,7 +314,7 @@ export class CabinLife {
     if(c.op==='heartbeat'){
       check(uuid(c.client),'未知页面');
       if(c.active===true)this.viewers.set(c.client,{at:this.now,auto:c.auto===true});else this.viewers.delete(c.client);
-      this.elect();return {ok:true,task:this.s.task,leader:this.client===c.client};
+      this.elect();return {ok:true,task:this.s.task?.phase==='choosing'?null:this.s.task,leader:this.client===c.client};
     }
     return this.store.once(c.id,digest(c),()=>{
       const t=this.s.task;
@@ -287,12 +333,9 @@ export class CabinLife {
           if(!this.body||this.suspended||(this.sleeping&&!['sleep','wake'].includes(k)))break;
           if(this.s.task&&this.s.task.kind===k)break;
           if(k==='meal'&&this.cfg.meals&&this.now-this.s.lastMeal>60000){
-            let dish=this.s.ready?.title;
-            if(!dish){
-              if(!this.s.stock.rice)this.acquire('rice',1,c.id,true);
-              if(this.s.stock.rice>0){this.s.stock.rice--;dish='米饭';}
-            }
-            this.eaten(dish||'基础餐','cabin',c.id);this.s.ready=null;
+            const meal={id:c.id};
+            this.prepareMeal(meal,riceId);
+            this.eaten(meal.title,'cabin',c.id,meal.note);this.s.ready=null;
           }
           if(k==='draw'&&this.cfg.drawing)this.activity(k,'完成了邀请作品'+(clean(c.title)?'《'+clean(c.title)+'》':''),{},'','cabin',c.id);
           if(k==='sketch'&&this.cfg.drawing)this.activity(k,'在画垫上涂鸦',{minutes:Math.min(30,c.seconds/60)},'','cabin',c.id);
@@ -306,7 +349,7 @@ export class CabinLife {
         }
         case 'settings':{
           this.s.settings=updateSettings(this.cfg,c.patch);
-          const keep=j=>(!j.automatic||this.cfg.auto)&&(j.kind==='draw'?this.cfg.drawing:this.cfg.reading);
+          const keep=j=>(!j.automatic||this.cfg.auto)&&this.cfg[{draw:'drawing',review:'reading',meal:'meals'}[j.kind]];
           this.s.jobs=this.s.jobs.filter(keep);
           this.s.queue=this.s.queue.filter(keep);
           if(t&&((!this.cfg.auto&&t.automatic)||!this.cfg[{meal:'meals',read:'reading',draw:'drawing'}[t.kind]]))this.cancel();
@@ -384,8 +427,13 @@ export class CabinLife {
       if(s.task)this.cancel();
     }
     if(this.body&&this.cfg.auto&&!this.suspended)this.sleep(this.sleeping);
-    this.model();
     const task=s.task;
+    if(task?.phase==='choosing'){
+      if(task.client&&!this.viewers.has(task.client))this.cancel();
+      else this.resolveMeal(task);
+      return;
+    }
+    this.model();
     if(task){
       if(task.client){
         if(!this.viewers.has(task.client)||!timed(now,task.started,(task.seconds+180)*1000))this.cancel();

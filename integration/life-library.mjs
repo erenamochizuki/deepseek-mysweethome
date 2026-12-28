@@ -65,8 +65,13 @@ export function menu(state,recipes) {
   return [...recipes,...basic].map(r=>{
     const name=clean(r.name);
     const needs=r.needs || state.mapping[r.id]?.[r.updatedAt] || infer(r.ingredients);
-    const missing=needs.filter(n=>state.stock[n.id]<n.qty).map(n=>pantry.find(f=>f.id===n.id).name);
-    return {id:r.id,name,needs,canCook:!!needs.length&&!missing.length,missing,
+    const shortage=needs.filter(n=>state.stock[n.id]<n.qty).map(n=>{
+      const {id,name,unit,price}=pantry.find(f=>f.id===n.id);
+      return {id,name,unit,price,qty:n.qty-state.stock[id]};
+    });
+    const missing=shortage.map(n=>n.name);
+    const cost=shortage.reduce((sum,n)=>sum+n.price*n.qty,0);
+    return {id:r.id,name,needs,canCook:!!needs.length&&!missing.length,missing,shortage,cost,
       ingredients:r.ingredients,updatedAt:r.updatedAt,editable:!r.needs};
   });
 }

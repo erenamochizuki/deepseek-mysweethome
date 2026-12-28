@@ -160,6 +160,7 @@
     if (S.sp !== sp) { S.sp = sp; S.root.position.set(...sp.position); S.root.rotation.y = sp.yaw; S.root.updateMatrixWorld(true); }
     const inventory = inv();
     if (S.inventory !== inventory) { syncContents(S); S.inventory = inventory; }
+    if (animate('tray',S.shells)) { S.falling=[]; return; }
     if (!S.falling.length) return;
     const now = performance.now();
     for (let i = S.falling.length - 1; i >= 0; i--) {
@@ -393,6 +394,96 @@
     return { before: before.length, after: after.length, unchanged: after.length - added.length - adjusted.length, added, adjusted, removed };
   }
 
+  // Give the model short, visit-local numbers. Only this page can translate them back to owned UIDs.
+  const locationOf = surface => surface==='sill'?sillSpot():T.spot();
+  function canVisit(surface) {
+    const g=V3.game;
+    return !!(g?.hosted && g.auto && g.S?.[surface+'Chance']!==0 && I.ready && !I.serverV1 &&
+      (surface==='tray' || I.canSill()) && window.__cabinBridge?.api?.planShells && !V3.backgroundPaused() &&
+      !V3.arrange?.on && !V3.cabinLife?.paused && !T.isOpen() && V3.env?.state.wx.kind!=='storm');
+  }
+  function leisureSpot(surface) {
+    if (!canVisit(surface) || !V3.shellControls.readyFor(surface)) return null;
+    const sp=locationOf(surface), items=trayItems(surface);
+    if (!sp?.approach || (!items.length && !freeItems(items,surface).size)) return null;
+    return sp;
+  }
+  function choices(surface,items) {
+    const area=spec(surface), own=owners(), ids=[], lines=[
+      title(surface)+'，坐标单位厘米，中心为(0,0)，x向右 ±'+area.w/2+'，z向前 ±'+area.d/2+'。最多还能添加 '+(area.max-items.length)+' 枚。',
+      '已有编号、名称、花纹、最长边厘米、x、z、角度、翻面'
+    ];
+    function add(uid,t) {
+      const {kind,item}=own.get(uid), n=ids.push(uid);
+      lines.push([n,V3.game.kind(kind)?.name||kind,R().pattern(item.pat).name,(item.size/10).toFixed(1),
+        ...(t?[t.x,t.z,deg(t.ry),!!t.flip]:[])].join(' '));
+    }
+    for (const t of items) add(t.uid,t);
+    lines.push('可新增编号、名称、花纹、最长边厘米');
+    if(items.length<area.max) for(const list of freeItems(items,surface).values()){
+      for(const it of list.slice(0,4))add(it.uid);
+    }
+    return {ids,board:lines.join('\n')};
+  }
+  let motion=null;
+  const stepMs=750;
+  function reach(surface) {
+    if(motion?.surface!==surface)return 0;
+    const progress=(performance.now()-motion.start)/stepMs;
+    return progress>=0 && progress<motion.ids.length ? Math.sin(Math.PI*(progress%1)) : 0;
+  }
+  // Synchronize reach, lift and landing on both boards. The inventory is still committed exactly once.
+  function animate(surface,group) {
+    const m=motion;
+    if(m?.surface!==surface || !group || inv()?.[surface]?.rev!==m.rev)return false;
+    const elapsed=performance.now()-m.start;
+    for (const o of group.children) {
+      const index=m.ids.indexOf(o.userData.uid);
+      if(index<0)continue;
+      const t=m.after.find(row=>row.uid===o.userData.uid), old=m.before.find(row=>row.uid===t.uid);
+      const u=Math.max(0,Math.min(1,(elapsed/stepMs-index-.15)/.7));
+      o.visible=!!old || u>0;
+      o.position.set(((old?.x??t.x)*(1-u)+t.x*u)/100,(surface==='sill'?.001:SAND-.003)+.12*Math.sin(Math.PI*u),
+        ((old?.z??t.z)*(1-u)+t.z*u)/100);
+      o.rotation.y=(old?.ry??t.ry)*(1-u)+t.ry*u;
+    }
+    if(elapsed>=m.ids.length*stepMs)motion=null;
+    return true;
+  }
+  async function design(surface,current) {
+    const valid=()=>current() && canVisit(surface);
+    if (!valid() || !leisureSpot(surface) || !await autoAllowed() || !valid() || !leisureSpot(surface)) return null;
+    const before=T.items(surface), rev=inv()[surface].rev, {ids,board}=choices(surface,before);
+    const image=T.snapshot({surface,labeled:true});
+    if (!image || !ids.length) return null;
+    V3.shellControls.hold(surface,3600000);
+    const plan=await window.__cabinBridge.api.planShells(surface,image,board);
+    if (!valid() || !Array.isArray(plan?.steps) || plan.steps.length>12 || rev!==inv()[surface].rev) return null;
+    if (!plan.steps.length) return {duration:0};
+    if (!await autoAllowed() || !valid() || rev!==inv()[surface].rev) return null;
+    const used=new Set(), ops=[], area=spec(surface);
+    for (const row of plan.steps) {
+      if (!Array.isArray(row) || row.length!==5) return null;
+      const [n,x,z,ry,flip]=row;
+      if (!Number.isSafeInteger(n) || n<1 || n>ids.length || used.has(n) || ![x,z,ry].every(Number.isFinite) ||
+          Math.abs(x)>area.w/2 || Math.abs(z)>area.d/2 || Math.abs(ry)>360 || typeof flip!=='boolean') return null;
+      used.add(n);
+      ops.push({op:n<=before.length?'move':'place',uid:ids[n-1],x,z,ry,flip});
+    }
+    const out=applyOps(before,ops,surface);
+    if (out.results.some(r=>!r.ok) || sig(before)===sig(out.items)) return null;
+    const result=await commit(out.items,'girl',undefined,surface,rev);
+    if (!result.ok || result.applied===false) return null;
+    const after=T.items(surface), count=after.length-before.length;
+    V3.shellControls.hold(surface,3600000);
+    V3.emit('game:cabin-event',{type:surface==='sill'?'window_display':'tray_arrange',id:I.id(surface+'-event'),at:Date.now(),
+      text:'她在'+(surface==='sill'?'阁楼窗台':'门廊沙盘')+'重新布置了贝壳',detail:{by:'girl',placed:count,total:after.length}});
+    if (!valid() || inv()[surface].rev!==rev+1) return null;
+    motion={surface,rev:rev+1,ids:ops.map(o=>o.uid),before,after,start:performance.now()};
+    T.offerPhoto(surface,before);
+    return {duration:ops.length*stepMs/1000+1,idea:typeof plan.idea==='string'?plan.idea.slice(0,48):''};
+  }
+
   // 8 秒内连续摆放用第一次保存前的布局作基线。玩家改过、版本跳变或撤回时丢弃旧分享。
   const shareTimers = new Map();
   function offerPhoto(surface, before) {
@@ -416,7 +507,7 @@
         if (image) await api.shareShellPhoto(image, surface, 'girl', comparison);
       } catch (error) { toast(error.message || '她的摆放图暂时没能送到。', '#f5aa73'); }
       finally { if (shareTimers.get(surface) === pending) shareTimers.delete(surface); }
-    }, 8000);
+    }, Math.max(8000, motion?.surface===surface ? motion.ids.length*stepMs+500 : 0));
   }
   function turn(deg) { const t = E.items.find((x) => x.uid === E.selUid); if (!t) return; t.ry = round3(t.ry - deg * Math.PI / 180); changed(); }
   function remove(uid) { E.items = E.items.filter((t) => t.uid !== uid); if (E.selUid === uid) E.selUid = null; changed(); }
@@ -742,7 +833,11 @@
       if (E?.surface === surface) return E.card;
       if (E) T.close();
       buildEditor(surface);
-      H.modal(E.card, { name: 'tray', cls:'tray-modal', onClose: closeEditor });
+      H.modal(E.card, { name: 'tray', cls:'tray-modal', onClose: closeEditor,
+        onBackdrop: surface === 'sill' ? () => {
+          V3.shoreView?.keepView(E.card);
+          T.close();
+        } : null });
       E.rev = -1; E.dirty = false; load();
       cancelAnimationFrame(E.raf); E.raf = requestAnimationFrame(frame);
       return E.card;
@@ -751,6 +846,7 @@
     isOpen: () => !!(H && H.modalOpen && H.modalOpen('tray')),
     items: surface => trayItems(surface).map((t) => ({ ...t })),
     makeShell: t => shellObj(t, owners().get(t.uid), 'sill'),
+    canVisit, leisureSpot, design, animate, reach,
     sillModel, vacant, autoAllowed, compareShells, offerPhoto, owners, spot, snapshot, commit, contents, trayModel, applyOps, sketch,
     objects: () => (live && live.root.visible ? [live.root] : []),
     SAND, W, D,

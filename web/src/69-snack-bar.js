@@ -7,7 +7,7 @@
 //   她自己吃（girlSnack）：走到零食篮前拿一份，吃完再走开。89-cabin-routine 隔一阵问一次 considerGirl()：
 //     有零食、她闲着、不是夜里、离上次吃零食过了 40 分钟、离午饭（11:00–14:00）远、今天还没吃满 4 次。冷天 / 下雨下雪先挑热饮。
 //   对话里叫她吃零食（cabinAction 'snack'）：girlSnack({ force: true })，不看间隔。
-// 上报：'game:cabin-event' { type: 'snack_eat' }（桥接的行为日志白名单不认识的动作会让整批上传失败，所以零食不进行为日志）。
+// 上报：'game:cabin-event' { type: 'snack_eat' }，89-cabin-routine 只记录本次吃到的商品编号。
 // token：snack=<sku>[:<qty>]（本地存档里直接买好，测试 / 截图用）、snackbar=1、feed=<sku>（喂她一份）、girlsnack=1
 (function (V3) {
   'use strict';
@@ -233,10 +233,12 @@
       if (!r.ok) { dropProp(); if (a.say) a.say('……咦？', 'think'); return r; }
       if (r.applied !== false) {
         const what = drink ? (s.sip === 'spoon' ? '舀了一勺' : '喝了一口') + s.name : '吃了一' + s.unit + s.name;
-        event('snack_eat', id, (by === 'girl' ? '她自己' : '你喂她') + what, V3.snackEvents.eatDetail(s, by, r.left, !!r.emptied));
-        if (r.emptied) toast(`${s.name}吃完了，空${s.vessel === 'bottle' ? '瓶' : s.vessel === 'jar' ? '罐' : '杯'}可以扔进门廊垃圾桶。`, '#8bd8ae');
-        else if (!r.left) toast(`${s.name}吃完啦。`, '#8bd8ae');
+        const subject = by === 'girl' ? '她自己' : '你喂她';
+        event('snack_eat', id, subject + what, V3.snackEvents.eatDetail(s, by, r.left, !!r.emptied));
         if (by === 'girl') remember();
+        const end = r.emptied ? '，空' + (s.vessel === 'bottle' ? '瓶' : s.vessel === 'jar' ? '罐' : '杯') + '可以扔进门廊垃圾桶。'
+          : !r.left ? '，吃完啦。' : '';
+        H?.foodToast?.(V3.characterText(subject) + what + end, () => B.servingIcon(s.sku, sn.left));
       }
       return { ok: true, emptied: !!r.emptied, left: r.left };
     } finally { feeding = false; }
@@ -391,6 +393,8 @@
   }
 
   const B = V3.snackBar = {
+    // 用吃之前的液面，最后一口也能看到杯里的饮品。
+    servingIcon: (sku, left) => M()?.icon(sku, { what: 'piece', left, size: 96 }),
     toggle(on) {
       if (!bar) buildBar();
       const show = on == null ? bar.classList.contains('hide') : !!on;

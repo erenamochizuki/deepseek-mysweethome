@@ -4,7 +4,7 @@ import path from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { WEB_DIR, launchBrowser, serveFiles } from '../tools/mc-lib.mjs';
 
-const out = path.join(WEB_DIR, 'shots', 'shell-display');
+const out = process.env.SHELL_DISPLAY_SHOTS || path.join(WEB_DIR, 'shots', 'shell-display');
 const server = await serveFiles({ '/cabin.html': path.join(process.env.CABIN_BUILD_DIR || path.join(WEB_DIR, 'dist'), 'cabin.html') });
 let browser;
 try {
@@ -90,6 +90,24 @@ try {
     await page.waitForFunction(() => V3.R.canvas.clientWidth === 844);
     await check('landscape');
     await close(populated);
+    if(key==='sill'){
+      await page.setViewport({width:1280,height:720});
+      await page.evaluate(()=>V3.nextFrames(4));
+      await click();
+      const view=()=>page.evaluate(()=>JSON.stringify(V3.R.ctl.g));
+      const framed=await view();
+      await page.mouse.move(220,295);await page.mouse.down();await page.mouse.move(234,290,{steps:5});await page.mouse.up();
+      assert.ok(await page.$('.tray-sill'));
+      const turned=await view();assert.notEqual(turned,framed);
+      await page.mouse.wheel({deltaY:50});
+      await page.waitForFunction(old=>JSON.stringify(V3.R.ctl.g)!==old,{},turned);
+      const userView=await view();
+      await page.mouse.click(125,335);
+      await page.waitForSelector('.tray-sill',{hidden:true});
+      await page.evaluate(()=>V3.nextFrames(5));
+      assert.equal(await view(),userView);
+      assert.equal(await page.evaluate(()=>V3.sandTray.items('sill').length),5);
+    }
     console.log('PASS', kind, 'pick, close-up, visible shell area, mobile resize, Escape');
   }
   assert.deepEqual(errors, []);

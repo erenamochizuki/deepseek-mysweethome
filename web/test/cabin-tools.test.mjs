@@ -115,30 +115,78 @@ test('window_sill preserves other shells, enforces exclusive ownership, and supp
   assert.equal((await run('sand_tray',[{op:'place',uid:'s1',x:1,z:2}])).ok,true);
 });
 
-test('idle decorating walks to the named support, adds without moving old shells, and offers one photo after saving',async()=>{
-  const {V3,I,h}=await page();
-  let now=Date.now();
-  h.window.Date={now:()=>now};
+async function leisurePage() {
+  const p=await page(), {V3,h,I}=p;
+  p.now=Date.now(); p.allowed=true; p.photos=[]; p.calls=[];
+  h.window.Date={now:()=>p.now};
   h.load(['68-shell-controls']);
-  V3.shellDecor={slots:()=>[{id:'loft-window',label:'阁楼窗台',approach:[5,6,7]}]};
-  V3.sandTray.spot=()=>({approach:[1,2,3]});
-  const walks=[],photos=[];
-  V3.sandTray.offerPhoto=key=>photos.push([key,I.data.inventory[key].items.length]);
-  V3.actor={state:'idle',goto:async(...p)=>{walks.push(p);return true;},say(){}};
-  V3.backgroundPaused=()=>false;
   V3.store={get:()=>0,set(){}};
-  V3.game.auto=true;V3.game.S={};
-  {
-    V3.emit('ready');
-    for(let i=1;i<=3;i++){
-      now+=3601000;
-      assert.equal(V3.shellControls.consider(),true,JSON.stringify({i,walks,photos,busy:V3.shellControls.busy,ready:I.ready,errors:h.window.__errors}));
-      for(let n=0;n<100 && V3.shellControls.busy;n++)await new Promise(r=>setTimeout(r,2));
-    }
-    assert.deepEqual(walks,[[5,7,6],[1,3,2],[5,7,6]]);
-    assert.deepEqual(photos,[['sill',1],['tray',1],['sill',2]]);
-    assert.equal(I.data.inventory.sill.items[0].uid,'p1');
+  V3.game.auto=true;V3.game.S={};V3.game.st={};
+  V3.shellDecor={slots:()=>[{id:'loft-window',position:[5,6,6],approach:[5,6,7]}]};
+  V3.sandTray.spot=()=>({position:[1,2,2],approach:[1,2,3]});
+  V3.sandTray.offerPhoto=key=>p.photos.push([key,I.data.inventory[key].items.length]);
+  V3.sandTray.snapshot=({surface})=>'fixture-'+surface;
+  V3.backgroundPaused=()=>false;
+  h.window.__cabinBridge={api:{shellAutoAllowed:async()=>p.allowed,planShells:async(...args)=>{
+    p.calls.push(args);return p.plan;
+  }}};
+  return p;
+}
+test('only a leisure visit can arrange, one plan moves or adds multiple shells and offers a single photo per board',async()=>{
+  const p=await leisurePage(), {V3,I}=p, tray=V3.sandTray;
+  V3.actor={state:'idle'};
+  V3.emit('ready'); p.now+=3601000;
+  assert.equal(V3.shellControls.consider(),false);
+  assert.equal(p.calls.length,0);
+  assert.deepEqual(tray.leisureSpot('sill').approach,[5,6,7]);
+  assert.deepEqual(tray.leisureSpot('tray').approach,[1,2,3]);
+  p.plan={idea:'一对翅膀',steps:[[1,-15,0,10,false],[2,15,0,350,true]]};
+  const first=await tray.design('sill',()=>true);
+  assert.equal(first.idea,p.plan.idea);assert.equal(I.data.inventory.sill.items.length,2);
+  assert.equal(p.calls[0][1],'fixture-sill');assert.match(p.calls[0][2],/扇贝/);
+  assert.equal(tray.leisureSpot('sill'),null);
+  assert.ok(tray.leisureSpot('tray'));
+  const start=p.now; p.now+=90000;
+  p.plan={steps:[[1,6,5,30,false]]};
+  assert.ok(await tray.design('tray',()=>true));
+  assert.equal(V3.game.st.decorUntil.sill,start+3600000);
+  assert.equal(V3.game.st.decorUntil.tray,p.now+3600000);
+  p.now=start+3600000;
+  assert.equal(tray.leisureSpot('tray'),null);
+  assert.ok(tray.leisureSpot('sill'));
+  const before=tray.items('sill');
+  p.plan={steps:[[1,-22,0,45,true]]};
+  await tray.design('sill',()=>true);
+  assert.equal(tray.items('sill')[0].uid,before[0].uid);
+  assert.equal(tray.items('sill')[0].x,-22);
+  assert.deepEqual(tray.items('sill')[1],before[1]);
+  assert.deepEqual(p.photos,[['sill',2],['tray',1],['sill',2]]);
+});
+test('stale plans, interruptions, repeated ids and out-of-stock plans never partially apply',async()=>{
+  const p=await leisurePage(), {V3,h}=p, tray=V3.sandTray;
+  for(const steps of [null,[[1,0,0,0,false],[1,3,0,0,true]],[[1,0,0,0,false],[10,0,0,0,false]],[[1,100,0,0,true]]]){
+    p.plan={steps};p.now+=3601000;
+    assert.equal(await tray.design('sill',()=>true),null);
+    assert.deepEqual(tray.items('sill'),[]);
   }
+  p.now+=3601000;
+  let active=true;
+  h.window.__cabinBridge.api.planShells=async()=>{active=false;return {steps:[[1,0,0,0,false]]};};
+  assert.equal(await tray.design('sill',()=>active),null);
+  assert.deepEqual(tray.items('sill'),[]);
+  V3.game.S.sillChance=0;
+  assert.equal(tray.leisureSpot('sill'),null);
+  p.now+=3601000; V3.game.S.sillChance=1;
+  h.window.__cabinBridge.api.planShells=async()=>{
+    assert.ok((await V3.shellControls.place('scallop','loft-window','player','s2')).ok);
+    return {steps:[[1,0,0,0,false]]};
+  };
+  assert.equal(await tray.design('sill',()=>true),null);
+  assert.deepEqual(tray.items('sill').map(t=>t.uid),['s2']);
+  assert.equal(p.photos.length,0);
+  V3.game.S.trayChance=0;
+  assert.ok((await V3.shellControls.place('scallop','tray','player','s1')).ok);
+  assert.equal(V3.game.st.decorUntil.tray,p.now+900000);
 });
 
 test('同种贝壳按实例比较，区分换位置、翻面、收回、原样保留和新增',async()=>{
@@ -158,31 +206,18 @@ test('同种贝壳按实例比较，区分换位置、翻面、收回、原样�
 });
 
 test('拉闸时不出发，走到一半拉闸不落盘，不排队晒图，桥接失联也暂停',async()=>{
-  const {V3,I,h}=await page();
-  let now=Date.now(), allowed=false, walks=0, photos=0;
-  h.window.Date={now:()=>now};
-  h.window.__cabinBridge={api:{shellAutoAllowed:async()=>allowed}};
-  h.load(['68-shell-controls']);
-  V3.shellDecor={slots:()=>[{id:'loft-window',approach:[5,6,7]}]};
-  V3.sandTray.spot=()=>({approach:[1,2,3]});
-  V3.sandTray.offerPhoto=()=>photos++;
-  V3.actor={state:'idle',goto:async()=>{walks++;allowed=false;return true;},say(){throw Error('unexpected bubble');}};
-  V3.backgroundPaused=()=>false;
-  V3.store={get:()=>0,set(){}};
-  V3.game.auto=true;V3.game.S={};
-  V3.emit('ready');
-  const idle=async()=>{
-    now+=3601000;
-    V3.shellControls.consider();
-    await new Promise(r=>setImmediate(r));
-    assert.equal(V3.shellControls.busy,false);
+  const p=await leisurePage(), {V3,I,h}=p;
+  p.allowed=false;
+  assert.equal(await V3.sandTray.autoAllowed(),false);
+  assert.equal(await V3.sandTray.design('sill',()=>true),null);
+  assert.equal(p.calls.length,0);
+  p.allowed=true;
+  assert.equal(await V3.sandTray.autoAllowed(),true);
+  h.window.__cabinBridge.api.planShells=async()=>{
+    p.allowed=false;return {steps:[[1,0,0,0,false]]};
   };
-  await idle();
-  assert.equal(walks,0);
-  allowed=true;
-  await idle();
-  assert.equal(walks,1);
-  assert.equal(photos,0);
+  assert.equal(await V3.sandTray.design('sill',()=>true),null);
+  assert.equal(p.photos.length,0);
   assert.equal(I.data.inventory.sill.items.length,0);
   for(const name of ['window_sill','sand_tray']){
     const result=await V3.cabinTools.call(name,{action:'apply',ops:[{op:'place',uid:'s1',x:0,z:0}],image:false});

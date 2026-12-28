@@ -91,5 +91,8 @@
     if (kind === 'crab' && V3.sealife.crab.now().k === 'hide') tracking = null;
   });
   V3.on('model', () => { tracking = editor = null; });
-  V3.shoreView = { focus, canWatchCrab };
+  function keepView(panel) {
+    if (editor?.panel === panel) editor = null;
+  }
+  V3.shoreView = { focus, canWatchCrab, keepView };
 })(window.V3);

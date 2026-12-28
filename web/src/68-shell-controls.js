@@ -4,7 +4,6 @@
   const I = V3.cabinInventory, U = V3.util;
   const WINDOW = 'loft-window', FLOOR_MS = 10 * 60 * 1000, WINDOW_MS = 15 * 60 * 1000;
   const labels = { tray: '门廊沙盘', [WINDOW]: '阁楼窗台', 'coffee-table': '矮桌', 'ground-floor': '一楼地板', 'loft-floor': '阁楼地板' };
-  const favorites = ['rainbow_abalone', 'nautilus', 'pearl', 'scallop', 'moon', 'cowrie'];
   const slots = () => V3.shellDecor ? V3.shellDecor.slots() : [];
   const placements = () => I.data ? I.data.inventory.placements : {};
   const kind = (id) => V3.game.kind(id);
@@ -18,8 +17,16 @@
     return freeItems(id).slice().sort((a, b) => rare(b) - rare(a) || b.size - a.size)[0] || null;
   };
   const label = (slot) => slot.startsWith('case:') ? V3.shellCaseSlots?.().find(row => row.id === slot)?.name || '原展柜' : (slots().find((s) => s.id === slot) || {}).label || labels[slot] || '旧摆放点';
-  const windowDelay = () => Math.max(0, Number(V3.store.get('cabinDecorNext', 0)) || 0);
-  const holdWindow = () => V3.store.set('cabinDecorNext', Math.max(windowDelay(), Date.now() + WINDOW_MS));
+  // Keep the last legacy shared deadline until it expires. New visits persist independently.
+  const delay = surface => Math.max(Number(V3.store.get('cabinDecorNext',0)) || 0,
+    Number(V3.game.st?.decorUntil?.[surface]) || 0);
+  function holdWindow(surface='sill', ms=WINDOW_MS) {
+    const g=V3.game;
+    const state=g.st ??= {};
+    const until=state.decorUntil ??= {};
+    until[surface]=Math.max(delay(surface),Date.now()+ms);
+    g.save?.();
+  }
   const fail = (error) => ({ ok: false, error });
   function emit(type, op, item, slot, by, uid) {
     const name = (kind(item) || {}).name || item;
@@ -56,8 +63,7 @@
     if (result.ok && result.applied !== false) {
       emit(remove ? 'shell_return' : 'shell_place', { id:I.id('display') }, id, key === 'sill' ? WINDOW : key, by, uid);
       if (by === 'girl' && !remove) {
-        // 闲逛时留出一小时再添新贝壳，避免私聊频繁晒图。对话中主动布置不受影响。
-        V3.store.set('cabinDecorNext', Date.now() + 60 * 60 * 1000);
+        holdWindow(key,3600000);
         V3.sandTray.offerPhoto(key, before);
       }
     }
@@ -86,53 +92,31 @@
     return r;
   }
   const A = V3.shellControls = { place, putAway, slots, placements, available, freeItems, nicest, label, hold:holdWindow, busy: false };
-  let mountedAt = 0, nextAttempt = 0;
-  function stillHere(a) {
-    return a === V3.actor && !V3.backgroundPaused() && !a.held && !(V3.arrange && V3.arrange.on) &&
-      (!V3.env || V3.env.state.wx.kind !== 'storm');
-  }
+  // The actor's idle loop only returns expired floor decorations. The leisure pool owns both displays.
+  let nextAttempt=0;
   A.consider = () => {
-    const now = Date.now(), a = V3.actor, g = V3.game;
-    if (!I.ready || !a || !g || !g.hosted || g.S.girlAuto === false || !g.auto || A.busy || now < nextAttempt ||
-        !stillHere(a) || a.state !== 'idle' || a._dbg && a._dbg.manual) return false;
-    const list = slots(), occupied = placements();
-    let target = list.find((s) => s.floor && occupied[s.id] && occupied[s.id].returnAt && now >= occupied[s.id].returnAt);
-    const old = target && occupied[target.id];
-    let item;
-    if (!target) {
-      if (!mountedAt || now - mountedAt < 45000 || now < windowDelay() || V3.sandTray?.isOpen()) return false;
-      // 优先空着的展示面，之后轮流添一枚，不移动玩家已经摆好的贝壳。
-      const options = displays().filter(s => s.approach && s.items.length < s.spec.max);
-      target = options.sort((a,b) => a.items.length - b.items.length)[0];
-      if (!target && !I.canSill?.() && !occupied[WINDOW]) target = list.find(s => s.id === WINDOW);
-      item = favorites.concat(Object.keys(I.data.inventory.found).sort()).find((id) => allowed(id) && available(id) > 0);
-    }
-    if (!target || (!old && !item)) return false;
-    nextAttempt = now + 20000;
-    A.busy = true;
-    void (async () => {
+    const now=Date.now(), a=V3.actor, g=V3.game;
+    if (!I.ready || !a || !g?.hosted || !g.auto || g.S.girlAuto===false || A.busy || now<nextAttempt ||
+        V3.backgroundPaused() || a.held || a.state!=='idle' || a._dbg?.manual || V3.arrange?.on || V3.env?.state.wx.kind==='storm') return false;
+    const occupied=placements();
+    const target=slots().find(s=>s.floor && occupied[s.id]?.returnAt && now>=occupied[s.id].returnAt);
+    if (!target) return false;
+    const old=occupied[target.id], [x,y,z]=target.approach;
+    nextAttempt=now+20000;
+    A.busy=true;
+    void (async()=>{
       try {
-        if (!old && (!await V3.sandTray.autoAllowed() || !stillHere(a) || a.state !== 'idle')) return;
-        const [x, y, z] = target.approach;
-        const here = a.pos;
-        const arrived = here && Math.hypot(here[0] - x, here[1] - y, here[2] - z) < .12 || await a.goto(x, z, y);
-        if (!arrived || (!old && !await V3.sandTray.autoAllowed()) || !stillHere(a) || a.state !== 'idle') return;
-        if (!old && (Date.now() < windowDelay() || V3.sandTray.isOpen())) return;
-        const current = (target.key ? displays() : slots()).find(s => s.id === target.id);
-        if (!current?.approach || current.approach.some((v, i) => Math.abs(v - target.approach[i]) > 0.05)) return;
-        const pickOne = item && nicest(item);
-        const r = old ? await putAway(target.id, 'girl', old.id) : await place(item, target.id, 'girl', pickOne ? pickOne.uid : undefined);
-        if (r.ok && r.applied !== false) {
-          nextAttempt = Date.now() + 6000;
-          // 新摆放只说读图后她自己写的那句话，由分享回执统一显示。
-          if (old && stillHere(a) && a.state === 'idle') a.say('这只放回柜子里，地板就干净啦。', 'happy');
-        }
-      } catch (e) { /* autonomy can safely retry on a later idle cycle */ }
-      finally { A.busy = false; }
+        if (!await a.goto(x,z,y) || a!==V3.actor || a.held || a.state!=='idle' || V3.arrange?.on ||
+            V3.backgroundPaused() || V3.env?.state.wx.kind==='storm' ||
+            !slots().some(s=>s.id===target.id && s.approach.every((v,i)=>Math.abs(v-target.approach[i])<.05))) return;
+        const r=await putAway(target.id,'girl',old.id);
+        if (r.ok && r.applied!==false && a===V3.actor && a.state==='idle') a.say('这只放回柜子里，地板就干净啦。','happy');
+      } catch { /* Retry on a later idle cycle. */ }
+      finally { A.busy=false; }
     })();
     return true;
   };
-  V3.on('ready', () => { if (V3.game && V3.game.hosted) mountedAt = Date.now(); });
+  A.readyFor = surface => Date.now()>=delay(surface);
   // 收集盒详情里的按钮：给了 uid 就只管这一枚（收回 / 摆到哪）
   A.detail = (id, uid) => {
     if (!I.enabled || !allowed(id) && !V3.shellCaseSlots) return null;

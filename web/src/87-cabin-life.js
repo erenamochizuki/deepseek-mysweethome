@@ -102,7 +102,7 @@
       if (!['busy','blocked','actor-not-ready'].includes(can.reason)) finish(task, false);
       return;
     }
-    if (actorKind === 'eat' && life.mealRecipeId !== 'house-dumpling' && V3.furniturePlay?.mealReady && !V3.furniturePlay.mealReady()) return;
+    if (actorKind === 'eat' && (!life.mealRecipeId || life.mealRecipeId==='house-rice') && V3.furniturePlay?.mealReady && !V3.furniturePlay.mealReady()) return;
     launching={...task,actorKind};
     try {
       if (!actor.startBehavior(actorKind,opts)) finish(task,false);

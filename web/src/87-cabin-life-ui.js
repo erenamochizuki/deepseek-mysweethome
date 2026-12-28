@@ -109,9 +109,11 @@
     async function send(op,fields,success,after) {
       if(pending || closed) return;
       pending=true;panel.setAttribute('aria-busy','true');message('正在保存…');
+      const serving=op==='consume' && state.snacks?.find(item=>item.uid===fields.uid);
       let result;
       try {
         result=await life.command(op, fields);
+        if(serving)V3.emit('game:food',{action:'snack',food:serving.sku,by:'player'});
         if(['buyFood','buySnack','consume'].includes(op)) void V3.cabinInventory?.refresh();
         state=await life.refresh();
         older=[];reachedEnd=false;
@@ -127,6 +129,10 @@
       summary();
       editing=false;render();
       message(result?.message || success || '已保存');
+      if(serving){
+        const src=V3.snackBar?.servingIcon(serving.sku,serving.left);
+        if(src)banner.prepend(el('img',{src,alt:'',width:32,height:32}));
+      }
       if(['meal','read','draw','cancel','settings'].includes(op)) void life.heartbeat();
     }
     const refreshTimer=setInterval(()=>{if(!document.hidden && !editing && !detailId && !pending)load(true);},12000);
@@ -246,18 +252,24 @@
         content.append(form);return;
       }
       const buy=()=>{purchaseView='food';go('shop');};
+      const choosing=state.task?.phase==='choosing', budget=state.foodBudget||0;
       content.append(section('今天吃什么',button('让海音选菜',()=>send('meal',{},'已安排用餐。'),'hl-primary',!state.settings.meals || !!state.task)),
-        sub('材料不够时，海音会优先换一道菜。食材用量可以在这里核对。'));
+        sub('默认吃白米饭。海音想换口味时可自己选菜，缺料会按需补买。当前可自动花费 '+budget+' 贝币。'));
       if (state.ready)content.append(card(title('已出锅 · '+state.ready.title),sub('下次用餐时优先享用这道菜。')));
-      if(state.task)content.append(text('海音还在忙，当前活动结束后再点菜吧。'));
+      if(choosing)content.append(text('海音正在看菜单。现在点菜会优先做你选的菜。'));
+      else if(state.task)content.append(text('海音还在忙，当前活动结束后再点菜吧。'));
       const grid=box('grid');
       for (const r of recipes){
         const needs=r.needs||[], missing=r.missing||[];
-        grid.append(card(row(title(r.name),chip(!needs.length?'待确认':r.canCook?'备料齐全':'缺材料')),
+        const canBuy=needs.length&&!r.canCook&&r.cost>0&&r.cost<=budget;
+        grid.append(card(row(title(r.name),chip(!needs.length?'待确认':r.canCook?'备料齐全':canBuy?'可自动补齐':'缺材料')),
           text(needs.map(n=>{const f=foodMap.get(n.id);return (f?.name||n.id)+' '+n.qty+(f?.unit||'');}).join(' · ') || r.ingredients || '请先核对用量'),
-          missing.length ? sub('还缺 '+missing.join('、')) : null,
-          row(r.editable ? button('编辑用量',()=>go('kitchen',r.id)) : sub('家常菜'),!r.canCook && needs.length ? button('采购',buy):
-            button('点这道菜',()=>send('meal',{recipeId:r.id},'已安排用餐。'),'hl-primary',!needs.length || !state.settings.meals || !!state.task))));
+          missing.length ? sub('还缺 '+(r.shortage?.map(n=>n.name+' '+n.qty+n.unit).join('、')||missing.join('、'))+
+            (r.cost?'，补齐需 '+r.cost+' 贝币':'')) : null,
+          row(r.editable ? button('编辑用量',()=>go('kitchen',r.id)) : sub(r.id==='house-rice'?'默认餐':'家常菜'),
+            !r.canCook && needs.length && !canBuy ? button('采购',buy):
+            button(canBuy?'补齐并点菜':'点这道菜',()=>send('meal',{recipeId:r.id},'已安排用餐。'),'hl-primary',
+              !needs.length || !state.settings.meals || (!!state.task&&!choosing) || !!state.ready))));
       }
       content.append(recipes.length?grid:box('empty','食谱台还没有菜。先记下喜欢的做法吧。'),
         section('厨房库存',button('去采购',buy)),row(...foods.map(f=>chip(f.name+' '+f.qty+f.unit))));

@@ -186,6 +186,16 @@
     setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 380); }, o.ms || 2600);
     return t;
   };
+  // 只替换上一份食物，保留同时出现的拾取和其它提示。
+  let lastFood;
+  H.foodToast = (text, makeIcon) => {
+    if (!toasts) return;
+    let icon;
+    try { icon = makeIcon(); } catch (e) { V3.err('food icon: ' + e.message); }
+    lastFood?.remove();
+    lastFood = H.toast(text, { icon, color: '#8bd8ae', ms: 3200 });
+    lastFood?.classList.add('hud-food');
+  };
   // ---- 弹窗：收集盒和设置共用，一次只开一个；Esc / 点背景关闭（Esc 走捕获阶段，先于反馈工具的快捷键）----
   let cur = null;
   H.modal = (card, o = {}) => {
@@ -194,7 +204,19 @@
     // 只有按下和松开都在背景上才算"点背景关闭"（拖滑条拖到卡片外面松手不会误关）
     let downBack = false;
     back.addEventListener('pointerdown', (e) => { downBack = e.target === back; });
-    back.addEventListener('click', (e) => { if (e.target === back && downBack) H.closeModal(); downBack = false; });
+    // An editor can leave the close-up in place on a tap. A drag or pinch
+    // on the room still goes to the usual orbit controls, never to the card.
+    const orbit = o.onBackdrop && V3.R?.ctl;
+    if (orbit) {
+      orbit.bindControls(back);
+      back.style.touchAction = 'none';
+    }
+    back.addEventListener('click', (e) => {
+      if (e.target === back && downBack && (!orbit || (!orbit.ptrs.size && orbit.moved < 6))) {
+        if (o.onBackdrop) o.onBackdrop(); else H.closeModal();
+      }
+      downBack = false;
+    });
     back.append(card);
     document.body.append(back);
     cur = { back, card, o };
@@ -204,6 +226,7 @@
   H.closeModal = (name) => {
     if (!cur || (name && cur.o.name !== name)) return false;
     const c = cur; cur = null;
+    if (c.o.onBackdrop) V3.R?.ctl?.ptrs.clear();
     c.back.remove();
     if (c.o.onClose) { try { c.o.onClose(); } catch (e) { V3.err('hud modal onClose: ' + e.message); } }
     return true;

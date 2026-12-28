@@ -12,10 +12,13 @@
       this.enabled = true; this.damp = 14; this.moved = 0;
       this.noPan = false;   // true: pan() does nothing (67-follow.js owns the target while the camera follows the character); rotate / zoom are unaffected
       this.ptrs = new Map();
+      this.bindControls(dom);
+    }
+    bindControls(dom) {
       const d = dom;
-      d.addEventListener('contextmenu', e => e.preventDefault());
+      d.addEventListener('contextmenu', e => { if (e.target === d) e.preventDefault(); });
       d.addEventListener('pointerdown', e => {
-        if (!this.enabled) return;
+        if (!this.enabled || e.target !== d) return;
         d.setPointerCapture(e.pointerId);
         this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (this.ptrs.size === 1) { this.moved = 0; this.mode = (e.button === 2 || e.button === 1 || e.shiftKey) ? 'pan' : 'rot'; }
@@ -39,7 +42,7 @@
       });
       const up = e => { this.ptrs.delete(e.pointerId); };
       d.addEventListener('pointerup', up); d.addEventListener('pointercancel', up);
-      d.addEventListener('wheel', e => { if (!this.enabled) return; e.preventDefault(); this.zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
+      d.addEventListener('wheel', e => { if (!this.enabled || e.target !== d) return; e.preventDefault(); this.zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
     }
     rotate(dx, dy) { this.g.az -= dx * 0.008; this.g.el = U.clamp(this.g.el + dy * 0.008, this.minEl, this.maxEl); }
     zoom(f) { this.g.dist = U.clamp(this.g.dist * f, this.minDist, this.maxDist); }
@@ -75,6 +78,45 @@
     }
   }
   V3.Orbit = Orbit;
+
+  V3.captureScene = (cam,root,width,height,withScene) => {
+    const R=V3.R, renderer=R.renderer;
+    const source = renderer.domElement;
+    if (source.width < 2 || source.height < 2) return null;
+    const size = renderer.getSize(new THREE.Vector2()), dpr = renderer.getPixelRatio();
+    const viewport = renderer.getViewport(new THREE.Vector4()), scissor = renderer.getScissor(new THREE.Vector4());
+    const scissorTest = renderer.getScissorTest();
+    const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    const selfLayers = [], liveCameraMask = R.camera.layers.mask;
+    try {
+      // Resize the drawing buffer for a full-resolution photo without changing the canvas layout.
+      renderer.setRenderTarget(null);
+      renderer.setDrawingBufferSize(width, height, 1);
+      renderer.setScissor(0, 0, width, height);
+      renderer.setScissorTest(false);
+      // Exclude only the foreground object (the photographer or the mirror) from the shot.
+      R.camera.layers.enable(1);
+      root.traverse(object=>{selfLayers.push([object,object.layers.mask]);object.layers.set(1);});
+      const draw = () => R.post ? R.post(renderer,R.scene,cam,0) : renderer.render(R.scene,cam);
+      if (withScene) withScene(draw); else draw();
+      for (const quality of [.94, .86, .74, .62, .5]) {
+        const image = source.toDataURL('image/jpeg', quality);
+        if (image.length <= 2 * 1024 * 1024 && image.startsWith('data:image/jpeg;base64,')) return image;
+      }
+      return null;
+    } catch(e) { V3.err('scene photo: '+(e?.message||e));return null; }
+    finally {
+      for(const [object,mask] of selfLayers)object.layers.mask=mask;
+      R.camera.layers.mask=liveCameraMask;
+      renderer.setRenderTarget(null);
+      renderer.setDrawingBufferSize(size.x, size.y, dpr);
+      renderer.setViewport(viewport);
+      renderer.setScissor(scissor);
+      renderer.setScissorTest(scissorTest);
+      try { R.render(); } catch(e) { V3.err('scene photo restore: '+(e?.message||e)); }
+      finally { renderer.setRenderTarget(target, face, mip); }
+    }
+  };
 
   // ---- boot: V3.boot() creates renderer + scene, emits 'init', starts the loop ----
   V3.boot = (opts = {}) => {

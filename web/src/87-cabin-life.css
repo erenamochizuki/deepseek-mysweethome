@@ -49,6 +49,7 @@
 .hl nav svg,.hl-cover svg {height:19px;width:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .hl-banner:empty {display:none}
 .hl-banner {background:#e3f6ec;padding:8px 22px;color:#126254}
+.hl-banner img {vertical-align:middle;margin-right:7px}
 .hl-banner.hl-error {background:#ffebde;color:#983e26}
 .hl-content {
   padding:21px 24px 28px;overflow:auto;min-height:0;overscroll-behavior:contain;

@@ -85,6 +85,7 @@
     if (t.what === 'snackBasket') return !!V3.snackBar;
     if (t.what === 'sandTray') return !!V3.sandTray;
     if (t.what === 'album') return true;
+    if (t.what === 'mirror') return !!V3.mirror?.open && t.obj === V3.mirror.object && V3.models.current()?.states?.floor?.value === 'ground';
     if (t.what === 'artDesk') return V3.models.current()?.states?.floor?.value === 'loft';
     if (t.what === 'diaryShelf') return !!(window.__cabinGallery && V3.album?.open);
     if (t.what === 'photo') return !!(t.obj.userData.photoTarget && V3.album && V3.album.pick);
@@ -145,6 +146,7 @@
     }
     // 相册：点的是哪一张相册矮桌（房子里可以有好几张）按点到的位置找（68-album）
     if (t.what === 'album') { if (V3.album && V3.album.open) V3.album.open({ near: t.point }); else V3.emit('game:open', 'album'); join('album', t.point, '一起看相册吧。'); return true; }
+    if (t.what === 'mirror') return !!V3.mirror?.open?.();
     if (t.what === 'diaryShelf') { V3.album.open({ loadPages: loadDiaryPages }); join('read', t.point, '一起看日记吧。'); return true; }
     // 相框 / 画框墙的一个小框（55-photo-frames 的点的平面）：换照片
     if (t.what === 'photo') { const pt = t.obj.userData.photoTarget; if (V3.album && V3.album.pick && pt) V3.album.pick({ cell: pt.cell, slot: pt.slot }); return !!pt; }

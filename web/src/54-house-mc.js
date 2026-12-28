@@ -642,6 +642,29 @@
       }
       return v.p;
     };
+    // An indoor photo needs all four walls even when the player's camera
+    // cuts two away. Swap only the cached geometry for the synchronous draw.
+    me.interiorForPhoto = async () => {
+      const whole = await variant(keyOf('all', ''));
+      return draw => {
+        if (!whole || whole.parent !== root || gone()) throw Error('房间已变动。');
+        const shown = me.cache.get(me.shown)?.g;
+        if (whole === shown) return draw();
+        // Keep the player's current light and shadows when restoring the ceiling.
+        const shadows = V3.R.renderer.shadowMap, auto = shadows.autoUpdate;
+        const before = shown?.visible, full = whole.visible;
+        try {
+          shadows.autoUpdate = false;
+          if (shown) shown.visible = false;
+          whole.visible = true;
+          draw();
+        } finally {
+          shadows.autoUpdate = auto;
+          whole.visible = full;
+          if (shown) shown.visible = before;
+        }
+      };
+    };
     const show = async (key) => {
       if (gone()) return;
       me.want = key;
