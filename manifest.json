@@ -1,20 +1,20 @@
 {
-  "version": "v1.5.6",
-  "createdAt": "2026-12-06T16:11:26.674Z",
+  "version": "v1.5.7",
+  "createdAt": "2026-12-28T14:19:53.721Z",
   "defaultModel": "builtin:blue-whale-maid-twin",
   "note": "内置低双马尾和散发两款小鲸鱼；其他 YSM 模型由使用者自行导入",
   "files": [
     {
       "file": "cabin-bridge.js",
       "source": "integration/web/cabin-bridge.js",
-      "bytes": 50069,
-      "sha256": "a4db7ba16561167a62aab0c749192ccc73336c39389f883101b5962dde8d4091"
+      "bytes": 52963,
+      "sha256": "4ab4967bdb1f7040d11e31f97460c91d8cc2d5d10119e0a00112c82469432006"
     },
     {
       "file": "cabin-bridge.css",
       "source": "integration/web/cabin-bridge.css",
-      "bytes": 7714,
-      "sha256": "f415a8038358e394667810a19bdb7c8c872513c8ca56aad0ad67d24337aba392"
+      "bytes": 8621,
+      "sha256": "80dab0a85d7abc600c2843eee5812d9a6ab7ca85ca18223b3d9c1723858d5ffa"
     },
     {
       "file": "cabin-gallery.js",
@@ -37,8 +37,8 @@
     {
       "file": "xiaojingyu-0.1.0.jar",
       "source": "mod/build/libs/xiaojingyu-0.1.0.jar",
-      "bytes": 790966,
-      "sha256": "a78d21943928dfba026d2612a5eae90ce21361ecdb00551d5c8546ca6985e174"
+      "bytes": 790958,
+      "sha256": "3bdca4cb567297d796b5d2e6d615b3ea5abac4a8571009ea7ac382337afd64ee"
     },
     {
       "file": "说明/PHOTOS.md",
@@ -61,26 +61,26 @@
     {
       "file": "home.html",
       "source": "web/build.mjs",
-      "bytes": 6916333,
-      "sha256": "43b8148006a7f959a65d3c2c0e8f13599bdd39f7bb6140c683528d7b23b48555"
+      "bytes": 7104676,
+      "sha256": "d98f0fb98bc25fe50efddb3b86613658bafe267274bf8282212bc3208affaae4"
     },
     {
       "file": "cabin.html",
       "source": "web/build.mjs",
-      "bytes": 7091696,
-      "sha256": "71cbf7653b920921addc78924de60906f4f9920a7aa0006fd86fa2661f853be2"
+      "bytes": 7280039,
+      "sha256": "b7686ba26e9cb1ebca667ae42a0f0fe6bcd3375a0459e7170e660fa19fb54443"
     },
     {
       "file": "studio.html",
       "source": "web/build.mjs",
-      "bytes": 7097036,
-      "sha256": "7110f18574f44c1b30a219bb158b1dfa733daf52907e42efe663628c380a26cf"
+      "bytes": 7284856,
+      "sha256": "25077c40e519828972a78ca42270a6ba1e457a28ca7289b3e0dadba9122f78f8"
     },
     {
       "file": "说明/INVENTORY-V2.md",
       "source": "docs/INVENTORY-V2.md",
-      "bytes": 16480,
-      "sha256": "89e20c9c7753cc5569637af30df76d6428110a5517d56c08823642b36d4d4bd4"
+      "bytes": 17597,
+      "sha256": "b8b63b00539da6b31c95cdc2effec74e9a6f3f2763881fcc6606dfdb8093d990"
     },
     {
       "file": "说明/CABIN-TOOLS-BRIDGE.md",
@@ -97,20 +97,20 @@
     {
       "file": "服务端/inventory-rules.mjs",
       "source": "web/src/58-inventory-rules.js",
-      "bytes": 229003,
-      "sha256": "bf846d02e06f3195dd90b7bc220571e3872d5f6e5cf789ed753de06ae9a42c81"
+      "bytes": 231855,
+      "sha256": "9c620e84e3df5bbc9eb242d2fc9fe5ff5b6fc8db79cc520d17aef23d9d458f96"
     },
     {
       "file": "使用说明.md",
       "source": "docs/RELEASE-V4.md",
-      "bytes": 7918,
-      "sha256": "513d2991579b1a97fb9410cb67860de97e23b9841437fb0e9d82ea1ef6798aa2"
+      "bytes": 8532,
+      "sha256": "5c20f4a9da07aef82fd26d61a6b4f0015dba12a8063b7f6723e5b614cff1e57c"
     },
     {
       "file": "发布说明.md",
       "source": "发布/package.mjs",
-      "bytes": 1512,
-      "sha256": "af9bf23aa0b4b211d1724d94ef0e65f2efb6ba65e227f29546e07499b96b3b80"
+      "bytes": 1644,
+      "sha256": "644255cbade6fee682fd4a78c0f1faea01fe365db91cdbd3524dd0567aa30dc4"
     },
     {
       "file": "LICENSE.md",
