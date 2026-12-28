@@ -10,6 +10,7 @@ import Rules, { CATALOG, catalog, validateHouseArchive, validateModelArchive } f
 export { validateHouseArchive, validateModelArchive };
 export const lifeSnacks = CATALOG.snacks.map(({sku, name, price, count, pack}) =>
   ({sku, name, price, count, unit:pack === 'box' ? '盒' : pack === 'cup' ? '杯' : '袋'}));
+const gardenSeeds = CATALOG.kinds.filter(k => k.category === 'seed').map(k => k.id).join(',');
 
 const FILE = 'cabin-inventory.json';
 const MAX_BODY = 256 * 1024;
@@ -245,6 +246,7 @@ export function createInventoryHandler(options) {
     try {
       guard(req);
       if (req.method === 'GET') {
+        if (!summary) res.setHeader('X-Cabin-Seeds', gardenSeeds);
         const store = createInventoryStore(options);
         return sendJson(res, 200, summary ? store.assistantSummary(new URL(req.url, 'http://localhost').searchParams.get('guide')) : store.get());
       }

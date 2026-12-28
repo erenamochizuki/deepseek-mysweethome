@@ -36,6 +36,8 @@
       hint: '和其他稀有度一起按权重抽取，不计垃圾。设为 0 就不会冲上超稀有宝物。宝藏螺不限天气，其余四件只在对应天气出现。' },
     { key: 'girlAuto', label: '小鲸鱼自己去收拾沙滩', type: 'toggle', group: '海边', def: true },
     { key: 'gardenHelp', label: '她帮忙浇花', type: 'toggle', group: '海边', def: true },
+    { key: 'dotCloud', label: '偶尔飘过的 Dot 云', type: 'toggle', group: '海边', def: true,
+      hint: '在外观视角偶尔会飘过一朵小白云，点它可以收到一件礼物。' },
     { key: 'girlMin', label: '沙滩上有东西后多久开始收拾·最短', type: 'range', min: 5, max: 600, step: 5, unit: '秒', group: '海边', def: 30, hint: '从最早冲上来的那一件算起；时间到了她一口气把沙滩上的都捡完。留一点时间给你自己点' },
     { key: 'girlMax', label: '沙滩上有东西后多久开始收拾·最长', type: 'range', min: 5, max: 600, step: 5, unit: '秒', group: '海边', def: 90 },
     // 她自己吃零食（2026-11-18）：游戏每 60 秒检查一次；有零食、她闲着、不在午饭时段、离上次够久才考虑，再按概率决定。
@@ -180,7 +182,7 @@
     const litter = trashKinds();
     const cap = Math.max(1, Math.floor(G.S.maxBeach / 3));
     const allowTrash = !onlyCollectible && G.st.beach.filter((b) => litter.some((k) => k.id === b.kind)).length < cap;
-    const seeds = !onlyCollectible && I?.canGarden?.() ? seedKinds() : [];
+    const seeds = !onlyCollectible && I?.canGarden?.() ? I.gardenSeeds?.() || seedKinds() : [];
     const k = tide() ? tide().pick({ wx, kinds: G.kinds(), seeds, trash: litter, settings: G.S, allowTrash, random: rnd }) : pickKind();
     if (!k) return null;
     let p = null;

@@ -79,6 +79,8 @@
       '大雨过后留意浪头推上来的浅绿色种子，个头比别的都大。', '长叶向四周弯下，高高抽起的花葶上，一簇白花舒展开细长的花瓣。'),
     seed('sea_hibiscus', '黄槿种子', 'rare', .034, '小小的肾形种子披着金褐色短毛，弯腰处有一道深沟。', ['storm', 'cloudy'],
       '大风翻过的潮堆里，偶尔能找到一粒带金色绒边的种子。', '小树的枝头开出一朵明黄的大花，五瓣相叠，深红的花心里挺着一柱金色花粉。'),
+    seed('claude_star_daisy', 'Claude 星瓣菊种子', 'uncommon', .041, '一粒暖栗色的扁圆种子，中央有浅金色种脐，外沿散着细细的橘红短纹。', ['clear', 'cloudy'],
+      '晴天或多云时留意潮线，偶尔路过的白云也可能送来这种种子。', '十二片长短不一的橘色花瓣，像把落日的光芒留在了窗台上。'),
   ];
   const byId = new Map([...collectibles, ...trash, ...seeds].map(k => [k.id, k]));
   const makers = new Map(), cache = new Map(), materials = new Map();
@@ -299,6 +301,18 @@
       g.beam([x,.25,z],[x*1.12,.29,z*1.11],.023,.004,i%3 ? 0xc7a471 : 0xe0c18e,5);
     }
     ell(g,[.015,.33,.007],[.093,.025,.046],0x5f4332);
+  });
+  model('claude_star_daisy', g => {
+    g.loft(rings([[0,.24,.16],[.055,.39,.24],[.17,.43,.27],[.28,.36,.22],[.34,.20,.13]], 24,
+      ([x,y,z],a) => [x + .12*y, y, z*(1+.05*Math.cos(8*a))]),
+      (r,i) => r < 1 ? 0x81513b : i%5===0 ? 0xc97645 : [0x9f6144,0xb56d48,0x8f573e][(i>>2)%3]);
+    ell(g,[.095,.31,.015],[.11,.024,.068],0xe4ab65);
+    ell(g,[.095,.334,.015],[.052,.011,.032],0x87553c);
+    for (let i=0;i<8;i++) {
+      const a=i*TAU/8, inner=.07, outer=.22;
+      strand(g,[[.095+inner*Math.cos(a),.335,.015+inner*.55*Math.sin(a)],
+        [.095+outer*Math.cos(a),.32,.015+outer*.55*Math.sin(a)]],.009,i%2?0xd68a51:0xf0c783,5,5);
+    }
   });
   // A pair of continuously joined valves; each rib alters both the contour and the highlights.
   function valve(g,o) {

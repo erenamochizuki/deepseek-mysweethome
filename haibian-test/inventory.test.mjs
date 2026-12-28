@@ -296,6 +296,7 @@ test('production HTTP dispatch guards requests and commits concurrent pickups on
   assert.equal(get.status, 200);
   assert.equal(get.headers['cache-control'], 'no-store');
   assert.equal(get.headers['cross-origin-resource-policy'], 'same-origin');
+  assert.ok(get.headers['x-cabin-seeds'].split(',').includes('claude_star_daisy'));
   assert.deepEqual(get.value, { ok: true, initialized: false, rev: 0, inventory: empty() });
   const savePath = '/api/cabin/save';
   const emptySave = await call(port, { requestPath: savePath });
@@ -678,6 +679,27 @@ test('second edition: all 11 shell kinds can be borrowed, others are refused', (
   assert.equal(back.applied, true);
   assert.equal(back.inventory.shore.loan, uids.moon);
   assert.equal(back.inventory.shore.memory.uid, uids[kinds[0]]);
+});
+
+test('Dot 云的星瓣菊重试只入账一次，开花收种后能从本机服务备份恢复', () => {
+  const kind = 'claude_star_daisy', zone = 'Asia/Shanghai', dataDir = isolated();
+  let now = Date.UTC(2026,11,1,5);
+  const store = createInventoryStore({ dataDir, clock: () => now });
+  const gift = collect('dot-cloud-test', now, kind, 'seed');
+  assert.ok(store.post(gift).applied);
+  assert.equal(createInventoryStore({dataDir}).post(gift).applied, false);
+  assert.equal(store.post({op:'garden_plant', id:'plant', kind}).inventory.garden.seeds[kind],0);
+  for (let i=0;i<15;i++,now+=86400000) {
+    const day=Rules.gardenDay(now,zone);
+    const r=store.post({op:'garden_water',id:'water-'+i,day,zone,by:i%2?'girl':'player'});
+    assert.equal(r.firstBloom, i===11);
+  }
+  const harvest=store.post({op:'garden_harvest',id:'first-harvest'});
+  assert.ok([1,2].includes(harvest.inventory.garden.seeds[kind]));
+  const backup=store.backup(), restored=createInventoryStore({dataDir:isolated()});
+  restored.restoreBackup(backup);
+  assert.deepEqual(restored.get().inventory.garden,store.get().inventory.garden);
+  assert.equal(restored.post(gift).applied,false);
 });
 
 test('chime and window-garden saves round-trip through the server', () => {

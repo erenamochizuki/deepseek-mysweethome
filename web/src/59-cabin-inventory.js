@@ -25,7 +25,9 @@
     // use(): 这一页的收藏交给存档客户端管（实时页面都是）；remote: 有没有本机小屋服务；serverV1: 服务端还是旧版存档
     use: () => true, remote: false, serverV1: false, catalog,
   };
+  const OLD_SERVER = '小屋服务还是旧版存档，这个功能要等它升级（见 docs/INVENTORY-V2.md）';
   const messages = {
+    old_server: OLD_SERVER,
     chime_changed: '另一页刚改过这串风铃，请按最新的样子重新选择',
     sill_changed: '窗台刚被改过，请按最新的样子重新摆放',
     pot_empty: '花盆里还没有种子', pot_busy: '花盆里已经种了一棵', no_seed: '手里没有这种种子了',
@@ -45,7 +47,11 @@
     unknown_item: '小店里没有这样东西', snack_gone: '这份零食已经吃完了', tray_changed: '展示盒刚被改过，请再试一次',
     id_reused: '这个操作和之前的冲突了', inventory_limit: '收藏太多，放不下了',
   };
-  const OLD_SERVER = '小屋服务还是旧版存档，这个功能要等它升级（见 docs/INVENTORY-V2.md）';
+  // 老服务没有种子目录响应头。保留原来的五种，避免把新种子送进无法读取它的存档。
+  let serverSeeds;
+  const supportsSeed = kind => !client.remote || (serverSeeds ? serverSeeds.has(kind) : kind !== 'claude_star_daisy');
+  client.supportsGarden = garden => !garden || Array.isArray(garden.seen) && garden.seen.every(supportsSeed);
+  client.gardenSeeds = () => (V3.washupCatalog?.seeds || []).filter(k => supportsSeed(k.id));
   let boot, refreshJob, legacyFound, migrationDone = false, retryTimer;
   function publish() { V3.emit('inventory:status', client); }
   function fail(code, status) { const e = new Error(messages[code] || code || '小屋存档暂不可用'); e.status = status; e.code = code; return e; }
@@ -88,6 +94,8 @@
     return op;
   }
   async function requestRemote(op) {
+    if ((op?.category === 'seed' || op?.op === 'garden_plant') && !supportsSeed(op.kind)) throw fail('old_server', 400);
+    if (op?.op === 'restore' && !client.supportsGarden(op.inventory?.garden)) throw fail('old_server', 400);
     op = forV1(op);
     const ctl = new AbortController(), timeout = setTimeout(() => ctl.abort(), 8000);
     try {
@@ -102,6 +110,10 @@
         const err = new Error(messages[code] || json && json.message || '小屋存档暂不可用');
         err.status = res.status; err.code = code;
         throw err;
+      }
+      if (!op) {
+        const listed = res.headers?.get?.('X-Cabin-Seeds');
+        serverSeeds = listed ? new Set(listed.split(',')) : null;
       }
       return apply(json);
     } finally { clearTimeout(timeout); }

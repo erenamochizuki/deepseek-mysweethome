@@ -134,10 +134,10 @@ test('旧服务仍可收空花盆备份，已有种子时保留原备份', async
   assert.ok((await I.restore(R.exportData(R.empty()))).ok); assert.equal(sent[0].inventory.garden, undefined);
 });
 
-test('海滩仍为 65 种；各种天气下种子总掉率为 1%，五种都能拾到', () => {
+test('海滩仍为 65 种；各种天气下种子总掉率为 1%，六种都能拾到', () => {
   const { V3 } = loadV3(['03-vox','30-shells','31-moon-treasures','31-washup-catalog','59-cabin-tide','60-game'], {three:'real'});
   const {seeds,collectibles,trash} = V3.washupCatalog, settings = V3.game.S; V3.game.hosted = true;
-  assert.equal(V3.game.counts().total, 65); assert.equal(seeds.length, 5);
+  assert.equal(V3.game.counts().total, 65); assert.equal(seeds.length, 6);
   const tide = V3.cabinTide, random = V3.util.rng(20261121);
   const options = { seeds, kinds:[collectibles[0]], trash, settings, allowTrash:true };
   for (const wx of ['clear','cloudy','overcast','fog','drizzle','rain','storm','snow']) {
@@ -148,7 +148,7 @@ test('海滩仍为 65 种；各种天气下种子总掉率为 1%，五种都能�
       const k = tide.pick({ ...options, wx, random });
       if (k.category === 'seed') { n++; seen.add(k.id); }
     }
-    assert.equal(seen.size, 5, wx);
+    assert.equal(seen.size, 6, wx);
     const rate = n / N;
     assert.ok(rate > .009 && rate < .011, wx + '：' + rate);
   }

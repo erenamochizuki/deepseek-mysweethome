@@ -494,7 +494,7 @@
   }
 
   // ---- 窗台花盆：播种当天先留一盆土，浇过水才算第一个生长日 ----
-  const seedKinds = new Set(['beach_morning_glory', 'beach_bean', 'naupaka', 'crinum', 'sea_hibiscus']);
+  const seedKinds = new Set(['beach_morning_glory', 'beach_bean', 'naupaka', 'crinum', 'sea_hibiscus', 'claude_star_daisy']);
   const emptyGarden = () => ({ seeds: dict(), seen: [], bloomed: dict(), pot: null });
   const gardenDay = (at, zone) => halfDay(at, zone).split('/')[0];
   const gardenZone = (inv, preferred) => inv.shore?.gift?.zone || inv.garden?.zone || preferred || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';

@@ -3,15 +3,15 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { loadV3 } from '../tools/lib/v3-node.mjs';
 
-const ids = ['beach_morning_glory', 'beach_bean', 'naupaka', 'crinum', 'sea_hibiscus'];
+const ids = ['beach_morning_glory', 'beach_bean', 'naupaka', 'crinum', 'sea_hibiscus', 'claude_star_daisy'];
 const bounds = (T, o) => new T.Box3().setFromObject(o, true);
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
 
-test('五种种子可单独查询和建模，保持独立目录和落地尺寸', () => {
+test('六种种子可单独查询和建模，保持独立目录和落地尺寸', () => {
   const { V3, window: { THREE: T } } = loadV3(['31-moon-treasures', '31-washup-catalog'], { three: 'real' });
   const c = V3.washupCatalog;
   assert.deepEqual(c.seeds?.map(k => k.id), ids);
-  assert.deepEqual(c.seeds.map(k => k.rarity), ['common', 'common', 'uncommon', 'uncommon', 'rare']);
+  assert.deepEqual(c.seeds.map(k => k.rarity), ['common', 'common', 'uncommon', 'uncommon', 'rare', 'uncommon']);
   assert.equal(c.collectibles.length + 12, 65);
   const shapes = new Set();
   for (const k of c.seeds) {
@@ -26,10 +26,10 @@ test('五种种子可单独查询和建模，保持独立目录和落地尺寸',
     const b = bounds(T, root), d = b.getSize(new T.Vector3());
     near(b.min.y, 0); near(b.min.x + b.max.x, 0); near(b.min.z + b.max.z, 0);
     near(Math.max(d.x, d.y, d.z), k.size);
-    assert.ok(root.userData.tris > 50 && root.userData.tris < 2400);
+    assert.ok(root.userData.tris > 50 && root.userData.tris <= 1000, k.name + ' 三角面 ' + root.userData.tris);
     shapes.add(mesh.geometry);
   }
-  assert.equal(shapes.size, 5);
+  assert.equal(shapes.size, ids.length);
 });
 
 test('每个种类从土面到花都有可见变化，整盆落地并留出风铃净空', () => {
@@ -47,25 +47,31 @@ test('每个种类从土面到花都有可见变化，整盆落地并留出风�
       if (stage === 5) mature.add(b.getSize(new T.Vector3()).toArray().join(','));
     }
   }
-  assert.equal(mature.size, 5);
+  assert.equal(mature.size, ids.length);
 });
 
-test('陶盆、土和全株分两次绘制，曲面共用顶点、颜色与缓存', () => {
+test('空盆和六种盆栽的每个阶段整盆不超过 1000 面，复用陶盆且最多绘制两次', () => {
   const { V3 } = loadV3(['30-shell-kit', '58-garden-models'], { three: 'real' });
+  const { geometry:pot, material } = V3.gardenModels.build(null, 0).children[0];
+  assert.ok(pot.index.count / 3 <= 1000);
   for (const id of ids) for (let stage = 0; stage <= 5; stage++) {
     const build = () => V3.gardenModels.build(id, stage), root = build(), copy = build();
     assert.equal(root.children.length, stage ? 2 : 1);
+    assert.equal(root.children[0].geometry, pot);
     let faces = 0;
     root.children.forEach((m, i) => {
       const g = m.geometry;
       assert.equal(g, copy.children[i].geometry); assert.notEqual(m, copy.children[i]);
       assert.ok(!Array.isArray(m.material) && m.material.vertexColors && !g.groups.length);
+      assert.equal(m.material,material);
+      assert.equal(g.attributes.uv.count,g.attributes.position.count);
+      assert.ok(g.attributes.uv.array.every(v=>v>=0 && v<=1));
       assert.ok(g.index && g.index.count > g.attributes.position.count);
       assert.equal(g.attributes.color.count, g.attributes.normal.count);
       assert.ok(g.attributes.normal.array.some(n => Math.abs(n) > .3 && Math.abs(n) < .8));
       faces += g.index.count / 3;
     });
-    assert.ok(faces < 9000, id + ' 三角面 ' + faces);
+    assert.ok(faces <= 1000, id + ' 阶段 ' + stage + ' 整盆三角面 ' + faces);
   }
 });
 

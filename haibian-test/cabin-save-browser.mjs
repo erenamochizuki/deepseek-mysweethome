@@ -27,7 +27,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = 'http://127.0.0.1:' + server.address().port;
-let browser;
+let browser, gardenArchive;
 try {
   browser = await chromium.launch({
     channel: 'msedge', headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
@@ -41,19 +41,20 @@ try {
       notes: '趁热吃', updatedAt: '2026-11-26T00:00:00Z', source: 'player' };
     const snapshot = Rules.freshState();
     snapshot.inventory.coins = 37;
-    let refuseBackup = false;
+    let refuseBackup = false, seedList = '', serviceImports = 0;
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
       if (url.pathname === '/cabin-bridge.js') return route.fulfill({ body: '', contentType: 'application/javascript' });
       if (url.pathname === '/api/cabin/save') {
         assert.ok(connected);
+        if (route.request().method() === 'POST') serviceImports++;
         if (refuseBackup) return route.fulfill({ status: 503, json: { ok: false } });
         return route.fulfill({ json: { ok: true, inventory: snapshot, recipes: [fixture], browser: backupProgress(options) } });
       }
       if (url.pathname === '/api/cabin/inventory') {
         assert.ok(connected);
-        return route.fulfill({ json: { ok: true, ...snapshot } });
+        return route.fulfill({ headers: seedList ? { 'X-Cabin-Seeds': seedList } : {}, json: { ok: true, ...snapshot } });
       }
       return route.continue();
     });
@@ -110,7 +111,24 @@ try {
     assert.equal(data.browser.models[0].files[0][1].data, 'CAcG');
     assert.equal(data.browser.texturePack.blob.data, 'BAUG');
     assert.equal(data.browser.texturePack.offsets.type, 'Uint32Array');
+    const picker = settings.locator('input[type="file"]');
+    const confirm = settings.locator('button').filter({ hasText: /^确认覆盖$/ });
+    const select = record => picker.setInputFiles({ name: '备份.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(record)) });
     if (connected) {
+      // 用前一轮实际导出的存档模拟升级，旧服务在出现覆盖确认框前就要拦下未知种子。
+      const unsupported = settings.locator('[role="status"]').filter({ hasText: '尚未支持的种子' });
+      await select(gardenArchive);
+      await unsupported.waitFor();
+      assert.equal(await confirm.count(), 0);
+      seedList = await page.evaluate(() => V3.washupCatalog.seeds.map(k => k.id).join(','));
+      assert.ok(await page.evaluate(() => V3.cabinInventory.refresh()));
+      await select(gardenArchive);
+      await confirm.waitFor();
+      seedList = '';
+      assert.ok(await page.evaluate(() => V3.cabinInventory.refresh()));
+      await confirm.click({force:true});
+      await unsupported.waitFor();
+      assert.equal(serviceImports, 0);
       refuseBackup = true;
       await exportButton.click({ force: true });
       await page.waitForFunction(() => document.querySelector('[data-key="cabinSave"] [role="status"]').textContent.includes('存档导出失败'));
@@ -134,15 +152,13 @@ try {
       const archive = JSON.parse(await fs.readFile(await file.path(), 'utf8'));
       archive.recipes = [fixture]; archive.source = 'service';
       archive.inventory.inventory.coins = 95;
+      Rules.apply(archive.inventory, Rules.parseCommand({ op:'collect', id:'dot-cloud-test', kind:'claude_star_daisy', category:'seed', at:Date.now() }));
       archive.browser.texturePack.key = 'v3|import-test';
       archive.browser.localStorage['v3.girl.model'] = 'restored-model';
       archive.browser.localStorage['v3.cabinDrawing:old'] = 'do not deliver';
       const record = JSON.parse(archive.browser.localStorage['v3.cabinGame']);
       record.S.leisureMin = 7;
       archive.browser.localStorage['v3.cabinGame'] = JSON.stringify(record);
-      const picker = page.locator('[data-key="cabinSave"] input[type="file"]');
-      const confirm = settings.locator('button').filter({ hasText: /^确认覆盖$/ });
-      const select = record => picker.setInputFiles({ name: '备份.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(record)) });
       await select({ ...archive, browser: { ...archive.browser, house: { v: 2, bytes: data.browser.house.bytes } } });
       await page.waitForFunction(() => document.querySelector('[data-key="cabinSave"] .bad'));
       assert.equal(await confirm.count(), 0);
@@ -167,14 +183,35 @@ try {
         unrelated: localStorage.getItem('unrelated'),
       })), { coins: 95, min: 7, model: 'restored-model', imports: ['restored-model'], texture: [4,5,6],
         album: true, queued: null, unrelated: 'omit this' });
+      const peer = await context.newPage();
+      peer.on('pageerror', error => errors.push('peer: ' + error.stack));
+      await peer.goto(origin + '/standalone?auto=0&wx=clear&time=noon');
+      await peer.waitForFunction(() => window.__READY && V3.cabinInventory.ready, { timeout: 60000 });
+      assert.equal(await peer.evaluate(() => V3.cabinInventory.data.inventory.coins), 95);
       await page.locator('.hud-settings').click({ force: true });
       await page.locator('.set-tab[data-tab="存档"]').click({ force: true });
       const [check] = await Promise.all([page.waitForEvent('download'),exportButton.click({ force: true })]);
       const roundTrip = JSON.parse(await fs.readFile(await check.path(), 'utf8'));
+      assert.equal(roundTrip.inventory.inventory.garden.seeds.claude_star_daisy, 1);
+      gardenArchive = roundTrip;
       assert.deepEqual(roundTrip.recipes, [fixture]);
       assert.deepEqual(roundTrip.browser.house, archive.browser.house);
       assert.deepEqual(roundTrip.browser.models, archive.browser.models);
       assert.deepEqual(roundTrip.browser.texturePack, archive.browser.texturePack);
+      const nextArchive = structuredClone(archive);
+      nextArchive.inventory.inventory.coins = 101;
+      const nextGame = JSON.parse(nextArchive.browser.localStorage['v3.cabinGame']);
+      nextGame.S.leisureMin = 4;
+      nextArchive.browser.localStorage['v3.cabinGame'] = JSON.stringify(nextGame);
+      const peerNavigation = peer.waitForNavigation({ waitUntil: 'domcontentloaded' });
+      await select(nextArchive);
+      await Promise.all([page.waitForNavigation({ waitUntil:'domcontentloaded' }), peerNavigation, confirm.click({ force:true })]);
+      await Promise.all([
+        page.waitForFunction(() => window.__READY && V3.cabinInventory.ready, { timeout: 60000 }),
+        peer.waitForFunction(() => window.__READY && V3.cabinInventory.ready, { timeout: 60000 }),
+      ]);
+      assert.equal(await peer.evaluate(() => V3.cabinInventory.data.inventory.coins), 101, 'another local tab reloads the imported inventory');
+      assert.equal(await peer.evaluate(() => V3.game.get('leisureMin')), 4, 'another local tab reloads the imported settings');
     }
     const collection = await page.evaluate(() => V3.inventoryUI.panel().textContent);
     assert.ok(collection.includes('导入收藏备份'));
@@ -182,7 +219,7 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('PASS: archive downloads, legacy collection import, failed export, standalone cancel/rollback and full import/export including recipes and album');
+  console.log('PASS: archive downloads, legacy collection import, failed export, standalone cancel/rollback, full import/export with recipes, album and daisy, old service seed guard');
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));

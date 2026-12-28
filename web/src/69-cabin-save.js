@@ -98,6 +98,12 @@
     } catch (_) { throw Error('二进制资料损坏，无法还原'); }
   }
 
+  function checkSeedSupport(data) {
+    if (inventory.remote && !inventory.supportsGarden(data.inventory.inventory.garden)) {
+      throw Error('备份含有小屋服务尚未支持的种子，请先更新服务端。');
+    }
+  }
+
   async function readArchive(text) {
     let data;
     try { data = JSON.parse(text, decodeBinary); }
@@ -105,6 +111,7 @@
     requireValue(data?.format === 'cabin-save-v1' && ['service','browser'].includes(data.source), '小屋完整存档');
     try { data.inventory = V3.inventoryRules.parseState(data.inventory, { catalog: inventory.catalog() }); }
     catch (_) { throw Error('收藏数据格式不正确'); }
+    checkSeedSupport(data);
     if (data.source === 'browser' && data.recipes === undefined) data.recipes = [];
     requireValue(Array.isArray(data.recipes) && data.recipes.every(row => object(row) && typeof row.name === 'string' &&
       typeof row.ingredients === 'string' && typeof row.steps === 'string' && typeof row.notes === 'string' &&
@@ -152,6 +159,8 @@
   }
 
   async function restoreService(archive) {
+    // 等待玩家确认期间，库存轮询可能刷新了服务支持的目录。
+    checkSeedSupport(archive);
     const generation = document.querySelector('meta[name="cabin-save-generation"]')?.content || '0';
     const res = await fetch('/api/cabin/save', { method: 'POST', cache: 'no-store', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-Cabin-Save': '1', 'X-Cabin-Generation': generation },

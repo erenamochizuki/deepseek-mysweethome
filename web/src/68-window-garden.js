@@ -2,7 +2,7 @@
 (function (V3) {
   'use strict';
   const el = V3.util.el, rules = V3.inventoryRules, client = V3.cabinInventory;
-  const seeds = () => V3.washupCatalog?.seeds || [];
+  const seeds = () => client.gardenSeeds?.() || V3.washupCatalog?.seeds || [];
   const inventory = () => client.data?.inventory;
   const zoneOf = inv => rules.gardenZone(inv, V3.env?.astro?.site?.()?.tz);
   const today = inv => rules.gardenDay(Date.now(), zoneOf(inv));

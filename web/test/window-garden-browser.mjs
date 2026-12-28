@@ -113,9 +113,9 @@ try {
   const before = await orbit.screenshot();
   await page.mouse.move(frame.x + frame.width/2, frame.y + frame.height/2); await page.mouse.down();
   await page.mouse.move(frame.x + frame.width/2 + 45, frame.y + frame.height/2 - 16, {steps:5}); await page.mouse.up();
-  const turned = await orbit.screenshot(); assert.ok(!before.equals(turned), '拖动改变观赏角度');
+  const turned = await orbit.screenshot(); assert.ok(!Buffer.from(before).equals(Buffer.from(turned)), '拖动改变观赏角度');
   await page.mouse.wheel({deltaY:-130}); await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-  assert.ok(!turned.equals(await orbit.screenshot()), '滚轮放大模型');
+  assert.ok(!Buffer.from(turned).equals(Buffer.from(await orbit.screenshot())), '滚轮放大模型');
   await page.locator('.garden-view button').click(); await day(1);
   // 从一楼走上阁楼，喷壶到窗边才落盘。加快的只是演员的步伐。
   const route = await page.evaluate(() => {
@@ -163,7 +163,7 @@ try {
   });
   await painted(); await snap('window');
   await page.evaluate(() => V3.collection.open()); await page.click('#col-tab-garden');
-  await until(() => document.querySelectorAll('.garden-entry').length === 5 && document.querySelector('.garden-entry time'));
+  await until(() => document.querySelectorAll('.garden-entry').length === 6 && document.querySelector('.garden-entry time'));
   await snap('journal'); await page.evaluate(() => V3.collection.close());
   await page.setViewport({width:390,height:844,deviceScaleFactor:1}); await until(() => V3.R.canvas.clientWidth === 390);
   await clickModel('windowGarden'); await page.waitForSelector('[data-garden-action="harvest"]');
@@ -254,7 +254,8 @@ async function plates(page) {
         if (model.name === 'window-garden-model') {
           const {calls, triangles} = render.info.render;
           // 花冠特写允许视锥裁掉盆底，整株照才计入整盆预算。
-          if (!calls || calls > model.children.length || (!centers && calls !== model.children.length) || triangles >= 9000) {
+          const expected = model.children.reduce((n,m)=>n + m.geometry.index.count/3,0);
+          if (!calls || calls > model.children.length || (!centers && (calls !== model.children.length || triangles !== expected))) {
             throw Error(labels[i]+' 绘制异常 '+calls+' 次 / '+triangles+' 面');
           }
           if (!centers && labels[i] === names[i]) faces[ids[i]] = triangles;
@@ -272,8 +273,8 @@ async function plates(page) {
       faces.empty = render.info.render.triangles; scene.remove(empty);
       return { faces, images: {
       flowers:plate('窗台初花',ids.map(k=>drawPot(k,5)),names),
-      details:plate('五种花的花冠',ids.map(k=>drawPot(k,5)),names,false,
-        [[-.06,.367,-.045],[.03,.365,-.012],[-.03,.34,-.034],[0,.418,.008],[.02,.366,-.012]]),
+      details:plate('六种花的花冠',ids.map(k=>drawPot(k,5)),names,false,
+        [[-.06,.367,-.045],[.03,.365,-.012],[-.03,.34,-.034],[0,.418,.008],[.02,.366,-.012],[.008,.37,-.01]]),
       stages:plate('厚藤的五个阶段',[1,2,3,4,5].map(s=>drawPot(ids[0],s)),['第 1 天 · 发芽','第 3 天 · 幼苗','第 6 天 · 长叶','第 9 天 · 花苞','第 12 天 · 开花']),
       seeds:plate('潮线上的种子',[...ids.map(drawSeed),drawSeed('sea_bean')],[...names,'原有拾物 · 海漂心豆'],true),
       style:plate('窗台、门廊与海滩藏品',[fern,drawPot(ids[0],5),drawSeed('rainbow_abalone'),drawPot(ids[4],5),drawSeed('blue_glass_float')],
@@ -281,5 +282,7 @@ async function plates(page) {
       } }; } finally { studio.dispose(); render.dispose();render.forceContextLoss(); }
   });
   console.log('实测三角面', faces);
+  assert.equal(Object.keys(faces).length,7);
+  for (const [kind,n] of Object.entries(faces)) assert.ok(n>0 && n<=1000, kind+' 实际绘制 '+n+' 面');
   for (const [name,url] of Object.entries(images)) await writeFile(path.join(dir,name+'.png'),Buffer.from(url.split(',')[1],'base64'));
 }

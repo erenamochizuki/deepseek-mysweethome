@@ -58,10 +58,169 @@
   const ON_FLOOR = (nx, ny, nz, x, y) => ny < -0.5 && y < 0.002;
   const WALL_FLOOR = (nx, ny, nz, x, y) => nz < -0.5 || (ny < -0.5 && y < 0.002);
 
+  // 把同一平面上朝向相同的体素面写进一小块像素图。前后、左右和上下各自保留深度。
+  // 空隙多的块先切开，减少光栅化的透明面积。一个物件的所有骨骼共用面数预算。
+  function splitPatches(planes) {
+    function bounds(plane, cells) {
+      let x=Infinity, y=Infinity, right=-Infinity, top=-Infinity;
+      for (const c of cells) {
+        x=Math.min(x,c.u); y=Math.min(y,c.v);
+        right=Math.max(right,c.u+1); top=Math.max(top,c.v+1);
+      }
+      const w=right-x, h=top-y;
+      return {plane,cells,x,y,w,h,empty:w*h-cells.length};
+    }
+    const list=planes.map(p=>bounds(p,p.cells));
+    // 一块两个三角面。细碎边缘按空白格数分配拆分次数，优先把相距较远的枝叶分开。
+    const maxPatches = 480;
+    while (list.length<maxPatches) {
+      let i=-1, worst=12;
+      for (let j=0;j<list.length;j++) if (list[j].empty>worst) { i=j; worst=list[j].empty; }
+      if (i<0) break;
+      const {plane,cells,x,y,w,h}=list[i], a=[], b=[];
+      const axis=w>=h ? 'u' : 'v', start=w>=h ? x : y, length=Math.max(w,h);
+      const occupied=new Uint8Array(length);
+      for (const c of cells) occupied[c[axis]-start]=1;
+      let cut=length/2, gap=0, largest=0;
+      for (let j=0;j<length;j++) {
+        gap=occupied[j] ? 0 : gap+1;
+        if (gap>largest) { cut=j+1; largest=gap; }
+      }
+      for (const c of cells) (c[axis]<start+cut?a:b).push(c);
+      list[i]=bounds(plane,a); list.push(bounds(plane,b));
+    }
+    return list;
+  }
+
+  function pixelMap(B, data, width, height) {
+    const map=new THREE.DataTexture(data,width,height);
+    map.colorSpace=THREE.SRGBColorSpace;
+    map.magFilter=map.minFilter=THREE.NearestFilter;
+    map.needsUpdate=true;
+    B.maps.push(map);
+    return map;
+  }
+
+  // 各块以长边为宽，按行装进一张图。最近邻采样、不开混合，阴影同样按空像素裁切。
+  function paintPatches(B, list) {
+    const width=Math.max(256,...list.map(p=>Math.max(p.w,p.h)+2));
+    list.sort((a,b)=>Math.min(b.w,b.h)-Math.min(a.w,a.h));
+    let x=1, y=1, line=0;
+    for (const p of list) {
+      const w=Math.max(p.w,p.h), h=Math.min(p.w,p.h);
+      // 在各块周围留透明边，斜看一格宽的侧面时，多重采样不会读到隔壁的颜色。
+      if (x+w>=width) { y+=line+1; x=1; line=0; }
+      p.left=x; p.top=y;
+      x+=w+1; line=Math.max(line,h);
+    }
+    const height=y+line+1, data=new Uint8Array(width*height*4);
+    for (const p of list) for (const c of p.cells) {
+      const u=c.u-p.x, v=c.v-p.y;
+      const i=4*((p.top+(p.w>=p.h?v:u))*width+p.left+(p.w>=p.h?u:v));
+      data[i]=Math.min(255,(c.rgb>>16)*c.shade);
+      data[i+1]=Math.min(255,((c.rgb>>8)&255)*c.shade);
+      data[i+2]=Math.min(255,(c.rgb&255)*c.shade);
+      data[i+3]=255;
+    }
+    return pixelMap(B,data,width,height);
+  }
+
+  // Three.js 的网格射线只看三角形，叶间的空像素也必须允许点穿。
+  function maskRaycast(mesh, map) {
+    const {width,height,data}=map.image;
+    mesh.raycast=function(ray, hits) {
+      const start=hits.length;
+      THREE.Mesh.prototype.raycast.call(this,ray,hits);
+      let write=start;
+      for (let i=start;i<hits.length;i++) {
+        const {x,y}=hits[i].uv;
+        const col=Math.min(width-1,Math.floor(x*width)), row=Math.min(height-1,Math.floor(y*height));
+        if (data[4*(row*width+col)+3]) hits[write++]=hits[i];
+      }
+      hits.length=write;
+    };
+  }
+
+  function plantSurface(B, grid, opt, defs) {
+    const s=opt.scale || S32, planes=new Map();
+    function face(F,x,y,z,bone,_tag,rgb,light) {
+      const [nx,ny,nz]=F.n;
+      if (opt.cull?.(nx,ny,nz,x*s,y*s,z*s)) return;
+      // 按每一小块原来的中心点贴地，沙地台阶两侧的面永不合并。
+      const lift=opt.lift ? opt.lift((x+nx*.5)*s,(z+nz*.5)*s) : 0;
+      const axis=nx ? 0 : ny ? 1 : 2, sign=F.n[axis];
+      const u=F.u.indexOf(1), v=F.v.indexOf(1);
+      const xyz=[x,y,z], depth=xyz[axis]+(sign>0?1:0);
+      const key=bone+':'+axis+':'+sign+':'+depth+':'+lift;
+      let p=planes.get(key);
+      if (!p) {
+        p={bone,axis,u,v,depth,lift,normal:F.n,cells:[]};
+        planes.set(key,p);
+      }
+      const ax=x+nx, ay=y+ny, az=z+nz;
+      let occlusion=0;
+      for (const dir of [F.u,F.v]) {
+        if (grid.has(ax+dir[0],ay+dir[1],az+dir[2])) occlusion++;
+        if (grid.has(ax-dir[0],ay-dir[1],az-dir[2])) occlusion++;
+      }
+      const shade=Math.sqrt(light*(1-(opt.ao??.5)*occlusion*.23));
+      p.cells.push({u:xyz[u],v:xyz[v],rgb,shade});
+    }
+    function build() {
+      if (!planes.size) return [];
+      const list=splitPatches([...planes.values()]), map=paintPatches(B,list);
+      const mat=V3.vox.material({roughness:.85, extra:{map,alphaTest:.5,vertexColors:false}});
+      if (opt.mat) {
+        mat.onBeforeCompile=opt.mat.onBeforeCompile;
+        mat.customProgramCacheKey=opt.mat.customProgramCacheKey;
+      }
+      B.materials.push(mat);
+      const out=[];
+      for (let bone=0;bone<defs.length;bone++) {
+        const {pivot}=defs[bone], pos=[], nor=[], uv=[], index=[];
+        for (const p of list) {
+          const f=p.plane;
+          if (f.bone!==bone) continue;
+          const start=pos.length/3;
+          for (const [du,dv] of [[0,0],[p.w,0],[p.w,p.h],[0,p.h]]) {
+            const xyz=[];
+            xyz[f.axis]=f.depth; xyz[f.u]=p.x+du; xyz[f.v]=p.y+dv;
+            pos.push((xyz[0]-pivot[0]-.5)*s,(xyz[1]-pivot[1])*s+f.lift,(xyz[2]-pivot[2]-.5)*s);
+            nor.push(...f.normal);
+            uv.push((p.left+(p.w>=p.h?du:dv))/map.image.width,(p.top+(p.w>=p.h?dv:du))/map.image.height);
+          }
+          index.push(start,start+1,start+2,start,start+2,start+3);
+        }
+        if (!index.length) continue;
+        const geometry=surfaceGeometry(pos,nor,uv,index);
+        out.push({bone,geometry,material:mat,faceTags:[opt.part],triTag:new Uint16Array(index.length/3)});
+      }
+      return out;
+    }
+    return {face,build};
+  }
+
+  function surfaceGeometry(pos,nor,uv,index) {
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));
+    g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    g.setIndex(index); g.addGroup(0,index.length,0);
+    g.computeBoundingBox(); g.computeBoundingSphere();
+    return g;
+  }
+
   // ---- vox helper: grid -> meshes (one per bone) under a Group; returns { group, bones:[Group], meshes } ----
   // opt: { scale, part (default face-tag path), anchor, layer, onWall, bones:[{name,pivot,parent}], noise, ao, cull }
   function voxGroup(B, g, opt) {
     const s = opt.scale || S32, defs = opt.bones || [{ name: 'root', pivot: [0, 0, 0], parent: -1 }];
+    const surface = opt.compact ? plantSurface(B,g,opt,defs) : null;
+    const parts = V3.vox.mesh(g, { scale: s, bones: defs, noise: opt.noise ?? 0.07, ao: opt.ao ?? 0.5, surface });
+    if (!surface && opt.cull) for (const m of parts) m.triTag = cull(m.geometry, m.triTag, opt.cull);
+    return plantGroup(B,opt,defs,parts);
+  }
+  function plantGroup(B,opt,defs,parts) {
+    const s = opt.scale || 1;
     const group = new THREE.Group(); group.name = opt.anchor;
     const bones = defs.map((d) => { const b = new THREE.Group(); b.name = d.name; return b; });
     defs.forEach((d, i) => {
@@ -71,10 +230,10 @@
       (p >= 0 ? bones[p] : group).add(bones[i]);
     });
     const meshes = [];
-    for (const m of V3.vox.mesh(g, { scale: s, bones: defs, noise: opt.noise ?? 0.07, ao: opt.ao ?? 0.5 })) {
-      if (opt.cull) m.triTag = cull(m.geometry, m.triTag, opt.cull);
+    for (const m of parts) {
       const tags = m.faceTags.map((t) => t || opt.part);
-      const mat = opt.mat || B.mat, mesh = new THREE.Mesh(m.geometry, tags.map(() => mat));
+      const mat = m.material || opt.mat || B.mat, mesh = new THREE.Mesh(m.geometry, tags.map(() => mat));
+      if (mat.map && mat.alphaTest) maskRaycast(mesh, mat.map);
       mesh.name = opt.anchor + ':' + defs[m.bone].name;
       Object.assign(mesh.userData, { faceTags: tags, triTag: m.triTag, anchor: 'house2:plants:' + mesh.name,
         layer: opt.layer || 'site' });
@@ -137,7 +296,7 @@
       g.c(pick(r, it.flowers)).set(x - 1, y, 2).set(x + 1, y, 2).set(x, y - 1, 2).set(x, y + 1, 2);
       g.c(C.yellow).set(x, y, 2); nf--;
     }
-    return voxGroup(B, g, { scale: S32, part: it.path, anchor: it.id, layer: 'ground', onWall: it.wall, cull: INTO_WALL, mat: windMat(B, 'vine') }).group;
+    return voxGroup(B, g, { scale: S32, part: it.path, anchor: it.id, layer: 'ground', onWall: it.wall, compact: true, cull: INTO_WALL, mat: windMat(B, 'vine') }).group;
   };
   // ---- 花箱里的花: leafy mound + flower heads on the box top (local origin = box top centre, +z = front) ----
   MAKERS.box = (B, it, r) => {
@@ -165,7 +324,7 @@
       if (r() < 0.5) g.set(x, y + 1, z);
       g.c(col === C.white ? C.yellow : 0xfff1a8).set(x, y, z); nf--;
     }
-    return voxGroup(B, g, { scale: S32, part: it.path, anchor: it.id, layer: 'ground', onWall: 's', cull: WALL_FLOOR }).group;
+    return voxGroup(B, g, { scale: S32, part: it.path, anchor: it.id, layer: 'ground', onWall: 's', compact: true, cull: WALL_FLOOR }).group;
   };
   // ---- 盆栽 / 多肉 (1/32 m; local origin = pot base centre on the floor) ----
   const leafCol = (x, y, z) => { const h = U.hash3(x, y, z); return h < 0.1 ? C.leafHi : h < 0.28 ? C.leafDk : C.leaf[Math.floor(h * 89) % C.leaf.length]; };
@@ -205,7 +364,7 @@
     const g = new V3.vox.Grid(2 * L + 9, h + 2 * R + 16, 2 * L + 9, { origin: [L + 4, 8, L + 4] });
     potBody(g, R, h);
     if (it.style === 'fern') fern(g, r, h + 2, L, fit ? 13 : Infinity); else bush(g, r, h + 1, R + 1, C.pink.concat([C.white, C.white]));
-    return voxGroup(B, g, { scale: S32, part: it.path, anchor: it.id, layer: layerOf(it), cull: ON_FLOOR }).group;
+    return voxGroup(B, g, { scale: S32, part: it.path, anchor: it.id, compact: true, layer: layerOf(it), cull: ON_FLOOR }).group;
   };
   MAKERS.succ = (B, it, r) => {                 // little bowls of rosettes (v 0-2 by the steps, 3 = post top)
     const v = it.v | 0, top = v === 3, R = top ? 2.5 : v === 1 ? 4 : 5, h = top ? 4 : 5, G = Math.ceil(R) + 7;
@@ -250,7 +409,7 @@
       g.c(pick(r, FL)).set(x - 1, y, z).set(x + 1, y, z).set(x, y, z - 1).set(x, y, z + 1); g.c(C.yellow).set(x, y, z);
     }
     const res = voxGroup(B, g, { scale: S32, part: it.path, anchor: it.id, layer: 'ground',
-      bones: [{ name: 'root', pivot: [0, 0, 0], parent: -1 }, { name: 'hang', pivot: [hk, Y, 0], parent: 0 }] });
+      compact: true, bones: [{ name: 'root', pivot: [0, 0, 0], parent: -1 }, { name: 'hang', pivot: [hk, Y, 0], parent: 0 }] });
     res.group.position.set(px, onPost ? lay.post || 0 : 0, pz); res.group.rotation.y = onPost ? ARM[lay.arm] || 0 : Math.atan2(pz, -px);
     const hb = res.bones[1], ph = r() * 6, W = B.W;
     B.ticks.push(() => {                                         // pendulum: hangs downwind, swings harder in gusts
@@ -322,17 +481,9 @@
       mat(x0, z0);
       for (let j = 0; j < 3; j++) run(x0, z0, (j + r() * 0.6) / 3 * Math.PI * 2, 16 + Math.floor(r() * 14), 0);
     }
-    const res = voxGroup(B, g, { scale: S16, part: it.path, anchor: it.id, layer: 'site', cull: DOWN, ao: 0.35 });
-    res.group.scale.y = 0.6;                                                        // flatter than a full cell
-    const y0 = it.pos[1];                                                           // drape each quad onto the stepped terrain
-    for (const m of res.meshes) {
-      const a = m.geometry.attributes.position.array;
-      for (let i = 0; i < a.length; i += 12) {
-        const cx = (a[i] + a[i + 6]) / 2, cz = (a[i + 2] + a[i + 8]) / 2, d = (groundY(it.pos[0] + cx, it.pos[2] + cz) - y0) / 0.6;
-        if (d) for (let k = 1; k < 12; k += 3) a[i + k] += d;
-      }
-      m.geometry.attributes.position.needsUpdate = true; m.geometry.computeBoundingBox(); m.geometry.computeBoundingSphere();
-    }
+    const lift = (x,z) => (groundY(it.pos[0]+x,it.pos[2]+z)-it.pos[1])/.6;
+    const res = voxGroup(B, g, { scale: S16, part: it.path, anchor: it.id, layer: 'site', cull: DOWN, ao: .35, compact: true, lift });
+    res.group.scale.y = .6;
     return res.group;
   };
   // ---- 海边草 (1/16 m): a fountain of thin blades, upright in the middle, arching outward at the rim ----
@@ -352,51 +503,118 @@
     if (r() < 0.6) g.c(C.grass[3]).box(0, 2, 0, 0, 8 + Math.floor(r() * 3), 0);   // seed stalk
     return voxGroup(B, g, { scale: S16, part: it.path, anchor: it.id, layer: 'site', cull: ON_FLOOR, ao: 0.4, mat: windMat(B, 'grass') }).group;
   };
-  // ---- 椰子树 (1/16 m): ringed trunk (cells ×2 tall, sheared into a bowed lean) + sheet fronds on 3 swaying bones + coconuts ----
+  // ---- 椰子树：树干沿原来的弯曲中心线放样。四颗椰子与叶座固定，三组叶片独立摆动。
+  // 同一张小图存放树皮、叶纹和椰壳。
+  function palmMaterial(B, steps) {
+    const data=new Uint8Array(32*64*4);
+    function pixel(x,y,rgb,shade=1) {
+      const i=(32*y+x)*4;
+      data[i]=(rgb>>16)*shade; data[i+1]=((rgb>>8)&255)*shade; data[i+2]=(rgb&255)*shade; data[i+3]=255;
+    }
+    for (let y=0;y<64;y++) for (let x=0;x<8;x++) {
+      const row=Math.min(y,steps-1);
+      const bark=row%3===0 ? C.ring : C.trunk[(row>>2)%3];
+      pixel(x,y,bark,.92+.16*U.hash3(x,y,8));
+      if (y>=34) pixel(8+x,y,y<41 ? (y>=38 ? C.frond[x%4] : C.trunk[1]) :
+        U.hash3(x,y,0)<.31 ? C.cocoDk : C.coco);
+    }
+    // 两侧小叶沿主脉向叶尖斜伸，不规则缺口也投到沙滩阴影里。
+    for (let y=0;y<=32;y++) for (let x=-6;x<=6;x++) {
+      const d=Math.abs(x), rib=y-Math.round(.34*d)+(x<0?1:0);
+      const cut=rib%3===0 ? 2+Math.floor(3*U.hash3(rib,1,x<0?1:2)) : 0;
+      if (y>3 && y<30 && d>6-cut) continue;
+      const leaf=d===0 ? 0x99ac4d : C.frond[((rib+1)&1)+(x<0?2:0)];
+      pixel(16+x,y,y>29 ? 0xa8a24e : leaf,.91+.17*U.hash3(x,y,42));
+    }
+    const mat=new THREE.MeshStandardMaterial({map:pixelMap(B,data,32,64), alphaTest:.5, roughness:.85});
+    B.materials.push(mat);
+    return mat;
+  }
+
+  // 每个截面点含位置和像素坐标。保留平直的受光面，收尖处只用一个三角形。
+  function palmMesh(bone) {
+    const pos=[],nor=[],uv=[],index=[];
+    const vertex=new THREE.Vector3(), edge=new THREE.Vector3(), origin=new THREE.Vector3();
+    function panel(points) {
+      const start=pos.length/3;
+      origin.fromArray(points[0]);
+      vertex.fromArray(points[1]).sub(origin);
+      edge.fromArray(points[2]).sub(origin);
+      vertex.cross(edge).normalize();
+      for (const p of points) {
+        pos.push(p[0],p[1],p[2]); nor.push(vertex.x,vertex.y,vertex.z);
+        uv.push(p[3]/32,p[4]/64);
+      }
+      index.push(start,start+1,start+2);
+      if (points.length===4) index.push(start,start+2,start+3);
+    }
+    function loft(rows,sides,point,pointed=false) {
+      let prev;
+      for (let j=0;j<=rows;j++) {
+        const row=Array.from({length:sides+1},(_,i)=>point(j,i,j/rows,2*Math.PI*i/sides));
+        if (prev) for (let i=0;i<sides;i++) {
+          const corners=[prev[i],row[i]];
+          if (!pointed || j<rows) corners.push(row[i+1]);
+          if (!pointed || j>1) corners.push(prev[i+1]);
+          panel(corners);
+        }
+        prev=row;
+      }
+    }
+    const finish=()=>({bone,geometry:surfaceGeometry(pos,nor,uv,index),faceTags:[''],triTag:new Uint16Array(index.length/3)});
+    return {loft,finish};
+  }
+
   MAKERS.palm = (B, it, r) => {
     const h = it.h || 6, [lx, lz] = it.lean, LX = lx * h, LZ = lz * h, sc = h / 6;
     const outer = new THREE.Group(); outer.name = it.id; Object.assign(outer.userData, { part: it.path, layer: 'site' });
-    const NY = Math.round(h * 8), tg = new V3.vox.Grid(13, NY + 1, 13, { origin: [6, 0, 6] });
-    tg.c((x, y) => (y % 3 === 0 ? C.ring : C.trunk[(y >> 2) % 3]));
-    for (let y = 0; y < NY; y++) tg.cyl(0, 0, (y < 2 ? 3.9 : 3.1 - 0.9 * y / NY) + (y % 6 === 0 && y > 2 ? 0.5 : 0), y, y);
-    const tr = voxGroup(B, tg, { scale: S16, part: it.path, anchor: it.id + ':trunk', layer: 'site', cull: ON_FLOOR });
-    tr.group.scale.y = 2;
-    for (const m of tr.meshes) {                                                    // bow the straight trunk: offset grows 1.5t - 0.5t²
-      const p = m.geometry.attributes.position, a = p.array;
-      for (let i = 0; i < a.length; i += 3) { const t = Math.min(1, a[i + 1] * 2 / h), f = 1.5 * t - 0.5 * t * t; a[i] += LX * f; a[i + 2] += LZ * f; }
-      p.needsUpdate = true; m.geometry.computeBoundingBox(); m.geometry.computeBoundingSphere();
-    }
+    // 沿高度最多做八道凸起的树节，树皮条纹由贴图补足。
+    const NY=Math.min(52,Math.round(h*8)), mat=palmMaterial(B,NY);
+    const trunk=palmMesh(0), levels=[0,2];
+    for (let i=6;i+1<NY;i+=6) levels.push(i,i+1);
+    levels.push(NY);
+    trunk.loft(levels.length-1,8,(j,i,t,a)=>{
+      const y=levels[j], u=y/NY, bend=u*(1.5-.5*u);
+      const radius=S16*(y===0?4.1:3.5-.94*u+(y>2 && y%6===0 ? .57 : 0));
+      a+=Math.PI/8;
+      return [LX*bend+radius*Math.cos(a),u*h,LZ*bend+radius*Math.sin(a),.01+i*.997,y];
+    });
+    const tr=plantGroup(B,{anchor:it.id+':trunk',part:it.path,mat},[{name:'root',pivot:[0,0,0]}],[trunk.finish()]);
     outer.add(tr.group);
-    const R = Math.round(36 * sc), CG = R + 4, top = 14, bot = Math.round(48 * sc) + 2;
-    const cg = new V3.vox.Grid(2 * CG + 1, top + bot + 1, 2 * CG + 1, { origin: [CG, bot, CG] });
-    cg.c((x, y, z) => U.hash3(x, y, z) < 0.5 ? C.ring : C.trunk[1]).ell(0, -2, 0, 3.6, 4, 3.6);   // leaf-base boots
+
+    const defs = [{name:'crown',pivot:[0,0,0],parent:-1}];
+    for (let k=0;k<3;k++) defs.push({name:'frond'+k,pivot:[0,0,0],parent:0});
+    const sections=defs.map((d,i)=>palmMesh(i));
     const nf = it.id === 'palmE' ? 6 : 7;
-    for (let i = 0; i < nf; i++) {
-      const az = (i + 0.25 + r() * 0.5) / nf * Math.PI * 2, age = r(), up = 0.75 - 0.95 * age, dr = 0.5 + 0.45 * age;
-      const L = Math.round((26 + r() * 10) * sc), W = 3.2 * sc, ca = Math.cos(az), sa = Math.sin(az);
-      cg.b(1 + i % 3); let py = null;
-      for (let k = 2; k <= L; k += 0.5) {
-        const u = k / L, y = k * up - dr * L * u * u, w = Math.round(W * Math.sin(Math.PI * Math.min(1, u * 1.15)));
-        const ry = Math.round(y);                                                     // rachis: no vertical gaps where it droops steeply
-        if (py !== null) for (let s = Math.min(py, ry) + 1; s < Math.max(py, ry); s++) cg.c(0x9fb050).set(Math.round(ca * k), s, Math.round(sa * k));
-        py = ry;
-        for (let j = -w; j <= w; j += 0.5) {
-          if (Math.abs(j) > w - 1 && (Math.floor(k) & 1)) continue;                  // serrated edge
-          const yy = Math.round(y - 0.18 * j * j * (0.4 + u)), x = Math.round(ca * k - sa * j), z = Math.round(sa * k + ca * j);
-          const c = j === 0 ? 0x9fb050 : u > 0.86 ? 0xa8a24e : C.frond[((Math.floor(k) + Math.floor(Math.abs(j))) & 1) + 2 * (j < 0)];
-          cg.c(c).set(x, yy, z);
-        }
-      }
+    for (let i=0;i<nf;i++) {
+      const az=(i+.25+r()*.5)/nf*Math.PI*2, age=r(), up=.75-.95*age, dr=.5+.45*age;
+      const len=Math.round((26+r()*10)*sc), ca=Math.cos(az), sa=Math.sin(az);
+      // 沿主脉拱起后下垂。六点截面同时给出中脊、两侧叶缘和叶背，远端逐渐变细。
+      sections[1+i%3].loft(8,6,(j,k,u)=>{
+        const edge=[0,-1,-1,0,1,1,0][k], mid=edge===0;
+        const width=3.95*sc*Math.sin(Math.PI*Math.min(1,u*1.07));
+        const side=edge*width, tip=j===0 || j===8;
+        const along=u*len+(mid||tip ? 0 : .45+.38*(j%2));
+        const ridge=mid ? 0 : (.45+u)*width*.53;
+        const underside=!tip && k>=2 && k<=4;
+        const y=u*len*(up-dr*u)-ridge-(underside ? .75 : 0)+.66;
+        return [(ca*along-sa*side)*S16,y*S16,(sa*along+ca*side)*S16,16.5+6.45*edge,u*32];
+      },true);
     }
-    cg.b(0);
-    for (let i = 0; i < 4; i++) {                                                   // coconuts under the crown
-      const a = i * 1.7 + r(), x = Math.round(Math.cos(a) * 3.2), z = Math.round(Math.sin(a) * 3.2), y = -4 - (i & 1) * 2;
-      cg.c((xx, yy, zz) => U.hash3(xx, yy, zz) < 0.3 ? C.cocoDk : C.coco).ell(x, y, z, 1.8, 2, 1.8);
+    function fruit(x,y,z,radius,sides,row) {
+      sections[0].loft(3,sides,(j,i,t,a)=>{
+        const w=radius*Math.sin(t*Math.PI);
+        return [(x+w*Math.cos(a))*S16,(y-radius*Math.cos(t*Math.PI))*S16,
+          (z+w*Math.sin(a))*S16,8.05+i*7.9/sides,row+t*6];
+      },true);
     }
-    const defs = [{ name: 'crown', pivot: [0, 0, 0], parent: -1 }];
-    for (let k = 0; k < 3; k++) defs.push({ name: 'frond' + k, pivot: [0, 0, 0], parent: 0 });
-    const cr = voxGroup(B, cg, { scale: S16, part: it.path, anchor: it.id + ':crown', layer: 'site', bones: defs });
-    cr.group.position.set(LX, h, LZ); cr.group.rotation.set(lz * 0.5, 0, -lx * 0.5);
+    fruit(0,-2,0,3.84,6,34);
+    for (let i=0;i<4;i++) {
+      const a=i*1.7+r();
+      fruit(Math.round(Math.cos(a)*3.65),-4-(i&1)*2,Math.round(Math.sin(a)*3.65),2.42,5,42+i*4);
+    }
+    const cr=plantGroup(B,{anchor:it.id+':crown',part:it.path,mat},defs,sections.map(o=>o.finish()));
+    cr.group.position.set(LX,h,LZ); cr.group.rotation.set(lz*.5,0,-lx*.5);
     outer.add(cr.group);
     const ph = r() * 6, bn = cr.bones, W = B.W;
     B.ticks.push(() => {                                         // upright: fronds bend toward the wind, gusts add flutter
@@ -492,7 +710,7 @@
     return [c * W.dx - s * W.dz, s * W.dx + c * W.dz];
   }
   // 草 / 藤蔓：顶点着色器里弯（根不动、梢动）。草按本地 y 渐强；藤蔓按离墙的本地 +z 渐强，且不往墙里推。
-  // 位移只取决于顶点位置，相邻格子的共用顶点动得一样，不会裂缝。
+  // 同一片墙藤用一个相位，沿离墙距离线性错动，长面片与短面片交界处不会裂开。
   function windMat(B, kind) {
     const key = 'plants-wind-' + kind;
     if (B.wm[key]) return B.wm[key];
@@ -502,8 +720,8 @@
       sh.uniforms.uT = B.W.u.uT; sh.uniforms.uWind = B.W.u.uWind;
       sh.vertexShader = 'uniform float uT;\nuniform vec4 uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', [
         '#include <begin_vertex>',
-        vine ? 'float wf = clamp(transformed.z / 0.09, 0.0, 1.0);' : 'float wf = clamp(transformed.y / 0.6, 0.0, 1.0); wf *= wf;',
-        'vec3 wp = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+        vine ? 'float wf = clamp((transformed.z + 0.015625) / 0.09375, 0.0, 1.0);' : 'float wf = clamp(transformed.y / 0.6, 0.0, 1.0); wf *= wf;',
+        vine ? 'vec3 wp = modelMatrix[3].xyz;' : 'vec3 wp = (modelMatrix * vec4(transformed, 1.0)).xyz;',
         'float wq = uT * 4.0 + dot(wp, vec3(4.1, 3.3, 3.7));',
         'float wa = uWind.z * ' + (vine ? '(0.015 + 0.03 * uWind.w)' : '(0.03 + 0.06 * uWind.w)') + ';',
         'vec3 wo = vec3(uWind.x, 0.0, uWind.y) * (uWind.z * ' + (vine ? '0.02' : '0.12') + ' + wa * sin(wq))',
@@ -517,7 +735,7 @@
   }
 
   function buildAll(rng, ctx) {
-    const B = { geos: [], mat: V3.vox.material({ roughness: 0.85 }), ticks: [], tris: 0, rng, stats: {}, root: new THREE.Group(), wm: {} };
+    const B = { geos: [], maps: [], materials: [], mat: V3.vox.material({ roughness: 0.85 }), ticks: [], tris: 0, rng, stats: {}, root: new THREE.Group(), wm: {} };
     B.W = { sp: 0, gu: 0, dx: -0.33, dz: -0.94, ph: 0, u: { uT: { value: 0 }, uWind: { value: new THREE.Vector4(-0.33, -0.94, 0, 0) } } };
     B.ticks.push(windTick(B));                                   // first: every other tick reads B.W
     B.root.name = 'plants';
@@ -532,7 +750,14 @@
         B.root.add(o);
       } catch (e) { V3.err('plants ' + it.id + ': ' + (e && e.stack || e)); }
     }
-    B.dispose = () => { for (const g of B.geos) g.dispose(); B.mat.dispose(); for (const k in B.wm) B.wm[k].dispose(); B.geos = []; B.wm = {}; };
+    B.dispose = () => {
+      V3.parts.untag(B.root);
+      for (const g of B.geos) g.dispose();
+      for (const map of B.maps) map.dispose();
+      for (const material of B.materials) material.dispose();
+      B.mat.dispose();
+      for (const k in B.wm) B.wm[k].dispose();
+    };
     return B;
   }
 

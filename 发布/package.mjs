@@ -16,7 +16,7 @@ const arg = (name) => { const i = process.argv.indexOf('--' + name); return i > 
 const p2 = (n) => String(n).padStart(2, '0');
 const now = new Date();
 const DATE = arg('date') || `${now.getFullYear()}${p2(now.getMonth() + 1)}${p2(now.getDate())}`;
-const VERSION = arg('version') || 'v1.5.6';
+const VERSION = arg('version') || 'v1.5.7';
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 if (!/^\d{8}$/.test(DATE)) throw new Error('--date 需要八位日期 YYYYMMDD');
@@ -92,6 +92,9 @@ const MODEL_SECTION = [
   '- 也可以在设置 →「角色」→「导入模型」里加载自己的 YSM 模型 zip；本机服务版会把导入的模型保存在小屋服务端。', '', '',
 ].join('\n');
 const PLAY_SECTION = [
+  '## 潮汐手账与窗台花盆', '',
+  '打开收集盒里的「潮汐手账」，可以查看贝壳、鱼类和窗台初花记录。切到「外观」并拉远镜头，偶尔会飘过一朵长着黑眼睛的 Dot 云。点它可以获得随机藏品或种子。', '',
+  'Claude 星瓣菊种子也能在海滩捡到。点阁楼朝海窗台的花盆播种，累计浇水 12 天开花，再浇 3 天可收种。', '',
   '## Windows 本机服务版', '',
   '点右下角「她现在」可开关「通知亮屏保护」。接电时，系统短暂亮屏后申请保持唤醒 60 秒。默认关闭。服务运行期间生效，关掉网页也可用。', '',
   '## 贝壳、小店和沙盘（' + VERSION + '）', '',
@@ -115,9 +118,11 @@ const RELEASE_NOTE = [
   `# 海边小屋 / 小鲸鱼之家 ${VERSION}`, '',
   '网页小屋 + 工作台 + Minecraft 模组。', '',
   '## 这一版新增', '',
-  '- 窗台上的花每株可以收三次种子，第三次收种后就能在空盆里播种。旧存档中已经收过种的花从一次算起。', '',
-  '- 小鲸鱼走到屋檐下会收伞，角色模型能区分雨天和雷暴。小屋新增第一视角取景工具，支持该工具的助手可以拍下她眼前的景色。', '',
-  '- 助手可分别查询海滩收藏和鱼类图鉴中已发现、待发现的种类。拾物记录可附带种类与花纹。', '',
+  '- 收集盒新增「潮汐手账」，可以回顾贝壳标本、鱼类捕获和窗台初花。', '',
+  '- Dot 云偶尔飘过小屋，点一下可收一份礼物。海滩和云朵都有机会带来 Claude 星瓣菊种子。', '',
+  '- 六种窗台盆栽和七组室外绿植每件均在 1,000 个三角面内。保留了开花、风摆和房屋布置互动。', '',
+  '- 落地镜支持试穿和自拍。小鲸鱼可以自己布置窗台和沙盘，进食时也有新反馈。', '',
+  '- 本机服务新增生活记录、阅读和用餐功能。升级时请同时更新服务和网页，先备份原存档。', '',
   '## 包里有什么', '',
   '- home.html：游玩页（干净的玩法，不带调试工具）',
   '- cabin.html：完整版（布置模式、房屋调试、?fb=1 反馈工具）',
@@ -161,7 +166,8 @@ const staticEntries = [...sources.keys(), 'manifest.json'].map(name => [name, fs
 fs.writeFileSync(path.join(assets, `haibian-cabin-${VERSION}.zip`), makeZip(staticEntries));
 const serverEntries = [
   ...['server.mjs', 'cabin-inventory.mjs', 'cabin-progress.mjs', 'cabin-recipes.mjs', 'cabin-save.mjs',
-    'cabin-power.mjs', 'CabinPower.cs'].map(name =>
+    'cabin-power.mjs', 'CabinPower.cs', 'cabin-life.mjs', 'life-archive.mjs', 'life-engine.mjs',
+    'life-library.mjs', 'life-store.mjs'].map(name =>
     ['integration/' + name, fs.readFileSync(path.join(ROOT, 'integration', name))]),
   ...inputs.filter(([name]) => /^cabin-(bridge|gallery)\.(js|css)$/.test(name)).map(([name]) =>
     ['integration/web/' + name, fs.readFileSync(path.join(OUT, name))]),

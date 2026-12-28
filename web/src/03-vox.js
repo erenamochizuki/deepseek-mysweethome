@@ -111,7 +111,8 @@
   const CORNERS = [[0, 0], [1, 0], [1, 1], [0, 1]];
   const tmpC = new THREE.Color();
 
-  // mesh(g, {scale, bones:[{pivot:[x,y,z]}], noise, ao}) -> [{bone, geometry, faceTags, triTag}]
+  // A surface builder can group the exposed cells directly, before allocating four vertices per face.
+  // mesh(g, {scale, bones:[{pivot:[x,y,z]}], noise, ao, surface?}) -> [{bone, geometry, faceTags, triTag}]
   V3.vox.mesh = (g, opt = {}) => {
     const s = opt.scale || 0.02, noise = opt.noise ?? 0.06, aoK = opt.ao ?? 0.55;
     const bones = opt.bones || [{ pivot: [0, 0, 0] }];
@@ -126,12 +127,16 @@
       if (b >= bones.length) continue;
       const pv = bones[b].pivot;
       const h = U.hash3(x, y, z), f = 1 + (h - 0.5) * 2 * noise;
-      tmpC.setHex(c & 0xffffff);                                        // sRGB hex -> linear
+      if (!opt.surface) tmpC.setHex(c & 0xffffff);                      // sRGB hex -> linear for vertex colors
       const r0 = tmpC.r * f, g0 = tmpC.g * f, b0 = tmpC.b * f;
       for (const F of FACES) {
         const ax = x + F.n[0], ay = y + F.n[1], az = z + F.n[2];
         const ni = g.idx(ax, ay, az);
         if (ni >= 0 && col[ni] && bone[ni] === b) continue;             // culled only against same bone
+        if (opt.surface) {
+          opt.surface.face(F, x, y, z, b, tg, c & 0xffffff, f);
+          continue;
+        }
         let bucket = per[b].get(tg);
         if (!bucket) { bucket = { pos: [], nor: [], col: [], ao: [] }; per[b].set(tg, bucket); }
         const ocs = [];
@@ -154,6 +159,7 @@
         bucket.ao.push(ocs[0] + ocs[2] > ocs[1] + ocs[3] ? 1 : 0);      // flip diagonal toward darker pair
       }
     }
+    if (opt.surface) return opt.surface.build();
     const out = [];
     per.forEach((tags, b) => {
       if (!tags.size) return;
