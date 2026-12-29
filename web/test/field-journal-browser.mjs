@@ -31,8 +31,13 @@ try {
     inv.garden.seen = [...new Set([...inv.garden.seen, seed.id])];
     inv.garden.bloomed[seed.id] = now - 200000;
     V3.__fieldJournalExpectedCrowns = Number(!!rules.crown(shell, size)) + Number(!!rules.fishTraits(fishId, 'field-journal-fish').crown);
-    V3.collection.open('journal');
+    V3.collection.open('shells');
   });
+  assert.deepEqual(await page.$$eval('.col-bookmarks [role="tab"]', tabs => tabs.map(tab => tab.textContent)),
+    ['海滩收藏', '鱼类图鉴', '花盆手记', '潮汐手账']);
+  await page.focus('#col-tab-shells');
+  await page.keyboard.press('End');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'col-tab-journal');
   await page.waitForFunction(() => document.querySelectorAll('.field-journal-row').length === 3);
   assert.equal(await page.$eval('#col-tab-journal', node => node.getAttribute('aria-selected')), 'true');
   assert.deepEqual(await page.$$eval('.field-journal-stat strong', nodes => nodes.map(node => node.textContent)), [

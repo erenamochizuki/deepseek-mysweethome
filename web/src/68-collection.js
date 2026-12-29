@@ -129,7 +129,7 @@
   }
   function build() {
     head = { num: U.el('span', { class: 'col-num' }), bar: U.el('i'), sub: U.el('span', { class: 'col-subhead' }) };
-    const choices = [['shells', '海滩收藏'], ['journal', '潮汐手账'], ['fish', '鱼类图鉴'], ['garden', '花盆手记']];
+    const choices = [['shells', '海滩收藏'], ['fish', '鱼类图鉴'], ['garden', '花盆手记'], ['journal', '潮汐手账']];
     tabButtons = Object.fromEntries(choices.map(([key, title], index) => [key, U.el('button', { type: 'button', role: 'tab', id: 'col-tab-' + key, 'aria-controls': 'col-page-' + key,
       onclick: () => selectTab(key), onkeydown: event => {
         if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
@@ -142,7 +142,7 @@
     fishPane = U.el('div', { class: 'fish-pages', role: 'tabpanel', id: 'col-page-fish', 'aria-labelledby': 'col-tab-fish', hidden: true });
     gardenPane = U.el('div', { class: 'garden-pages', role: 'tabpanel', id: 'col-page-garden', 'aria-labelledby': 'col-tab-garden', hidden: true });
     journalPane = U.el('div', { class: 'field-journal-page', role: 'tabpanel', id: 'col-page-journal', 'aria-labelledby': 'col-tab-journal', hidden: true });
-    main = U.el('div', { class: 'col-main' }, body, journalPane, fishPane, gardenPane);
+    main = U.el('div', { class: 'col-main' }, body, fishPane, gardenPane, journalPane);
     card = U.el('div', { class: 'col-folio', role: 'dialog', 'aria-modal': 'true', 'aria-label': '收集盒' },
       U.el('div', { class: 'col-bookmarks', role: 'tablist', 'aria-label': '收集盒分类' }, Object.values(tabButtons)),
       U.el('div', { class: 'hud-card col' },
